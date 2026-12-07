@@ -22,11 +22,11 @@ dependencies = [
     "mcp>=2.0,<3.0.0",
     "fastmcp>=3.2",
     "starlette>=1.0",
-    "uvicorn>=0.40",
+    "uvicorn>=0.55.0",
     "platformdirs>=4.0",
     "filelock>=3.13",
-    "ouestcharlie-whitebeard~=0.17",
-    "ouestcharlie-wally~=0.17",
+    "ouestcharlie-whitebeard~=0.18",
+    "ouestcharlie-wally~=0.18",
     "httpx2>=2.13",
 ]
 
@@ -78,11 +78,11 @@ strict = true
 
 [dependency-groups]
 dev = [
-    "mcp[cli]>=2.0,<3.0.0",
+    "mcp[cli]>=2.3.0,<3.0.0",
     "mypy>=2.3",
-    "ouestcharlie-py-toolkit~=0.17",  # tests import PHOTO_SUFFIXES/VIDEO_SUFFIXES
+    "ouestcharlie-py-toolkit~=0.18",  # tests import PHOTO_SUFFIXES/VIDEO_SUFFIXES
     "pre-commit>=4.5.1",
-    "pytest>=9.0",
-    "pytest-asyncio>=1.0",
+    "pytest>=9.0.2",
+    "pytest-asyncio>=1.3.0",
     "ruff~=0.17.0",  # patch releases allowed; a minor bump (0.18) is deliberate
 ]
