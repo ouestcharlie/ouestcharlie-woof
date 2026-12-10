@@ -4,32 +4,56 @@ Organise a photo library by talking to Claude: link photos and videos to the
 activities that produced them, write captions and tags that travel with your
 files, and file a camera roll into per-event folders.
 
-Two skills for [Woof](https://github.com/ouestcharlie/ouestcharlie-woof), the
-photo server for Claude Desktop.
+The [Woof](https://github.com/ouestcharlie/ouestcharlie-woof) photo server and
+two skills, in one plugin. Installing it connects Woof; there is nothing else to
+install apart from `uv`.
 
 ## Requirements
 
 | | Needed for | Notes |
 |---|---|---|
-| **Claude Desktop** | Everything | Woof isn't compatible with the web version |
-| **Woof** | Everything | Installed separately — see below |
+| **Claude Cowork or VS Code** | Everything | Paid Claude plan (Pro and above). The server doesn't run in the Claude Desktop Chat tab: see below |
+| **[uv](https://docs.astral.sh/uv/getting-started/installation/)** | The Woof server | Starts Woof from PyPI. Python 3.14 is downloaded on first launch |
 | **Python 3** | The bundled scripts | Standard library only; nothing to `pip install` |
 | **Strava MCP Connector** | Matching photos to outings only | Connected separately — see below |
 
-### Install Woof first
+Woof itself is included: the plugin starts the latest `ouestcharlie-woof`
+release of the same minor version (e.g. 0.17.x for plugin 0.17.0), so bug fixes
+reach you without a plugin update.
 
-This plugin ships skills, not the server. Install Woof by following
-[Step by Step Install of OuEstCharlie Woof in Claude Desktop](https://ouestcharlie.github.io/2026/05/13/claude-how-to-step-by-step/)
-— the `.mcpb` bundle from the
-[Woof releases](https://github.com/ouestcharlie/ouestcharlie-woof/releases),
-installed through Claude Desktop's Extensions tab.
+### Install
 
-Keeping the server out of this plugin means one documented install path rather
-than two, and no risk of ending up with Woof connected twice.
+- **Claude Desktop (Cowork):** Plugins › Add › Add marketplace ›
+  `ouestcharlie/ouestcharlie-woof`, then install **woof-photo-workflows**. Or
+  download `woof-photo-workflows-X.Y.Z.plugin` from the
+  [Woof releases](https://github.com/ouestcharlie/ouestcharlie-woof/releases)
+  and use Plugins › Add › Upload plugin (no automatic updates that way).
+- **VS Code (GitHub Copilot):** turn on `chat.plugins.enabled`, run
+  **Chat: Manage Plugin Marketplace** › **Add Marketplace** ›
+  `ouestcharlie/ouestcharlie-woof`, then click that marketplace and install
+  **woof-photo-workflows**.
 
-Check it worked by asking Claude:
+Full walkthrough with screenshots:
+[Step by Step Install of OuEstCharlie Woof in Claude Desktop](https://ouestcharlie.github.io/2026/05/13/claude-how-to-step-by-step/).
+
+Check it worked by asking:
 
 > Is OuEstCharlie Woof loaded?
+
+### Switching from the `.mcpb` extension
+
+If you installed Woof earlier as a desktop extension (`.mcpb`), remove it
+(Settings › Desktop app › Extensions) before installing this plugin. Otherwise
+Woof is connected twice. The Plugins page should list Woof once.
+
+### Claude Desktop Chat tab
+
+A plugin's MCP server runs in Cowork, not in the Chat tab, and
+plugins need a paid plan. For the Chat tab or the Free plan, install the `.mcpb`
+extension from the
+[Woof releases](https://github.com/ouestcharlie/ouestcharlie-woof/releases)
+instead. The skills of this plugin also load in chat, but installing the plugin
+there brings a second copy of Woof into Cowork.
 
 ### About the Strava requirement
 
@@ -42,7 +66,6 @@ Connect it yourself:
 
 - **Cowork or claude.ai:** Customize → Connectors → **+** → search "Strava" →
   Connect, and authorise with your Strava account.
-- **Claude Code:** `claude mcp add --transport http strava-mcp https://mcp.strava.com/mcp`
 
 **It needs an active Strava subscription** — included with the standard
 subscription, the Runna bundle, Family and Student plans, and the military,
@@ -73,7 +96,7 @@ Claude will read your file instead of calling Strava.
 
 ## Start here
 
-With Woof installed and a library indexed, ask Claude in ordinary language:
+With the plugin installed and a library indexed, ask Claude in ordinary language:
 
 > Sort the photos in my camera roll folder.
 

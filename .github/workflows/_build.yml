@@ -72,6 +72,31 @@ jobs:
           name: dist
           path: dist/
 
+      # Release bundles: the .mcpb (Claude Desktop extension) and the .plugin
+      # (Claude plugin: server + skills). Built into bundles/, kept out of `dist`,
+      # which publish.yml uploads to PyPI as is. Both run ouestcharlie-woof~=X.Y.0, so
+      # every file carrying the version must agree (and match the tag on a release).
+      - name: Check versions
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            python scripts/check_versions.py --tag "$GITHUB_REF_NAME"
+          else
+            python scripts/check_versions.py
+          fi
+
+      - name: Install MCPB CLI
+        run: npm install -g @anthropic-ai/mcpb
+
+      - name: Build bundles
+        run: |
+          mcpb validate manifest.json
+          make pack plugin
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: bundles
+          path: bundles/
+
       # Wheels of the agents' default branch, for the integration tests: without
       # them pip would resolve Woof's agent dependencies from PyPI (the last
       # release). Kept out of `dist`, which publish.yml uploads to PyPI as is.

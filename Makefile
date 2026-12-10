@@ -1,4 +1,9 @@
-.PHONY: pack build-gallery test-gallery test-python test-python-int smoke
+.PHONY: pack plugin build-gallery test-gallery test-python test-python-int smoke
+
+BUNDLES_DIR := bundles
+PLUGIN_NAME := woof-photo-workflows
+PLUGIN_DIR := plugins/$(PLUGIN_NAME)
+PLUGIN_VERSION = $(shell python3 -c "import json;print(json.load(open('$(PLUGIN_DIR)/.claude-plugin/plugin.json'))['version'])")
 
 build-gallery:
 	cd gallery && npm run build
@@ -12,8 +17,21 @@ test-python:
 test-python-int:
 	.venv/bin/python -m pytest tests_integration/ -v
 
+# Release bundles (.mcpb, .plugin) go to bundles/, not dist/: CI uploads dist/
+# to PyPI as is.
 pack:
-	mcpb pack . dist/ouestcharlie-woof-$(shell grep '^version' pyproject_packaging.toml | sed 's/.*= *"\(.*\)"/\1/').mcpb
+	@mkdir -p $(BUNDLES_DIR)
+	mcpb pack . $(BUNDLES_DIR)/ouestcharlie-woof-$(shell grep '^version' pyproject_packaging.toml | sed 's/.*= *"\(.*\)"/\1/').mcpb
+
+# Claude plugin bundle for Plugins › Add › Upload plugin: a zip of the plugin
+# folder, with .claude-plugin/plugin.json at its root. Local caches stay out.
+plugin:
+	@mkdir -p $(BUNDLES_DIR)
+	@out="$(CURDIR)/$(BUNDLES_DIR)/$(PLUGIN_NAME)-$(PLUGIN_VERSION).plugin"; \
+	rm -f "$$out"; \
+	cd $(PLUGIN_DIR) && zip -qr "$$out" . -x '*__pycache__*' '*.pyc' '*.DS_Store'; \
+	echo "Built $$out"; \
+	unzip -l "$$out"
 
 # Starts a real `python -m woof` process, checks the discovery file + an
 # authenticated /healthz, then stops it via the real production shutdown

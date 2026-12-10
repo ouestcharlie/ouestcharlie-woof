@@ -1,5 +1,9 @@
 .venv
 /dist
+/bundles
+/deps
+/deps-dist
+/scripts
 __pycache__
 *.pyc
 *.pyo

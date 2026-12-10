@@ -1,7 +1,7 @@
 {
   "name": "woof-photo-workflows",
-  "version": "0.1.0",
-  "description": "Organise a photo library with Claude: match photos and videos to the activities that produced them, write descriptions and tags into their XMP sidecars, and file a camera roll into per-event folders. Skills for the Woof photo server, which is installed separately.",
+  "version": "0.18.0",
+  "description": "Organise a photo library with Claude, VSCode or any harness compatible with MCP Apps: match photos and videos to the activities that produced them, write descriptions and tags into their XMP sidecars, and file a camera roll into per-event folders. Includes the Woof photo server (MCP) and two skills; needs uv.",
   "author": {
     "name": "Antoine Hue"
   },

@@ -27,3 +27,31 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           verbose: true
+
+  # Attaches the .mcpb and the .plugin to the GitHub release. After the PyPI
+  # publish: both run ouestcharlie-woof~=X.Y.0, which on a new minor version
+  # can't be installed before X.Y.0 is on PyPI.
+  release:
+    name: Attach bundles to the GitHub release
+    needs: publish
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write  # create the release, upload assets
+      actions: read    # download artifacts from another job
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: bundles
+          path: bundles
+
+      # A release drafted by hand (with notes) keeps its notes; otherwise create it.
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" bundles/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" bundles/* --verify-tag --generate-notes
+          fi
