@@ -121,6 +121,35 @@ See [README.md](README.md) for the standard startup using `woof-bridge`.
 Restart Claude Desktop after editing the config. Woof is launched on demand when Claude Desktop starts.
 
 
+### As a plugin, from the working copy
+
+The plugin in [`plugins/woof-photo-workflows`](plugins/woof-photo-workflows) holds the server
+(`.mcp.json`) and the skills. The server command, like the one in `manifest.json`, takes
+`ouestcharlie-woof~=X.Y.0`: the latest patch release of the current minor version on PyPI.
+
+- VS Code (preferred: it renders the gallery): add the folder to `chat.pluginLocations` (with
+  `chat.plugins.enabled` on).
+- Claude Desktop: `make plugin`, then Plugins › Add › Upload plugin with
+  `bundles/woof-photo-workflows-X.Y.Z.plugin`.
+
+To run the local venv instead of the PyPI release, change the command in `.mcp.json` to
+`/path/to/ouestcharlie-woof/.venv/bin/woof-bridge` (don't commit it). Remove any other Woof
+install (`.mcpb`, config file) first, or Woof is connected twice.
+
+## Releasing
+
+1. In the ouestcharlie repo: `make bump REPOS=010 VERSION=X.Y.Z`. Updates `pyproject.toml`,
+   `pyproject_packaging.toml`, `manifest.json`, `server.json`, and the plugin's `plugin.json` and
+   marketplace entry. The `ouestcharlie-woof~=X.Y.0` in `manifest.json` and `.mcp.json` changes
+   only with the minor version.
+2. Commit, tag `vX.Y.Z`, push the tag.
+3. CI ([publish.yml](.github/workflows/publish.yml)) checks that all versions match the tag,
+   publishes the wheel to PyPI, then attaches `ouestcharlie-woof-X.Y.Z.mcpb` and
+   `woof-photo-workflows-X.Y.Z.plugin` to the GitHub release (created if it doesn't exist).
+
+`make pack plugin` builds the same two files into `bundles/` for local tests;
+`.venv/bin/python scripts/check_versions.py` runs the version check.
+
 ### Check started woof
 
 

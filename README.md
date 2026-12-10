@@ -35,6 +35,27 @@ Most photo managers lock your library into a cloud service (Google Photos, iClou
 
 > **See [OuEstCharlie Woof install and first steps](https://ouestcharlie.github.io/2026/04/01/ouestcharlie-woof-install-first-steps/)**
 
+Every install runs the same command, which starts Woof from PyPI:
+
+```bash
+uv tool run --python 3.14 --from ouestcharlie-woof@latest woof-bridge
+```
+
+**Prerequisite:** [uv](https://docs.astral.sh/uv/getting-started/installation/). On macOS, also
+`brew install inih brotli gettext`.
+
+| You use | Install | Includes |
+|---|---|---|
+| Claude Cowork (paid plan) | **Plugin** `woof-photo-workflows` from the `ouestcharlie/ouestcharlie-woof` marketplace, or the `.plugin` file from the [releases](https://github.com/ouestcharlie/ouestcharlie-woof/releases) | Server and skills |
+| VS Code / GitHub Copilot | The same plugin (`chat.plugins.enabled`, then **Chat: Manage Plugin Marketplace** › **Add Marketplace** › `ouestcharlie/ouestcharlie-woof`) | Server and skills |
+| Claude Desktop Chat tab, or the Free plan | **`.mcpb`** desktop extension from the [releases](https://github.com/ouestcharlie/ouestcharlie-woof/releases) (Settings › Desktop app › Extensions) | Server |
+| Goose | Extension running the command above; skills copied to `~/.agents/skills/` from [`plugins/woof-photo-workflows/skills`](plugins/woof-photo-workflows/skills) | Server, skills |
+| Cursor, LM Studio, others | The command above in the host's MCP config | Server |
+
+A plugin's server doesn't run in the Claude Desktop Chat tab, hence the `.mcpb` there. Install
+Woof one way only per app: two installs connect it twice. See the
+[plugin README](plugins/woof-photo-workflows/README.md) for details.
+
 ---
 
 ## Status
