@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 from collections.abc import Callable
+from importlib.resources import files
 from typing import Annotated, Any
 
 from fastmcp import Context, FastMCP
 from fastmcp.apps import AppConfig, ResourceCSP
-from mcp.types import ToolAnnotations
+from mcp.types import Icon, ToolAnnotations
 from pydantic import BeforeValidator
 
 from .agent_client import AgentClient, AgentError
@@ -22,6 +24,17 @@ from .indexing_session_manager import IndexingSessionManager
 _log = logging.getLogger(__name__)
 
 _GALLERY_URI = "ui://gallery/ouestcharlie"
+
+# Server icon sent in the ``initialize`` result's serverInfo. Embedded as a data
+# URI (not an https URL) so clients render it offline, without any outside request.
+_ICON_PNG = (files("woof") / "icon-96.png").read_bytes()
+_SERVER_ICONS = [
+    Icon(
+        src="data:image/png;base64," + base64.b64encode(_ICON_PNG).decode("ascii"),
+        mime_type="image/png",
+        sizes=["96x96"],
+    )
+]
 
 # Mirrors wally.agent.FILTER_SYNTAX_DOC (kept as a separate copy rather than imported
 # Shared filter-syntax documentation, embedded in both search_photos and
@@ -162,7 +175,7 @@ class McpServer:
         self.server_urls = server_urls
         self.server_url = server_urls[0]
 
-        self.mcp = FastMCP("ouestcharlie-woof")
+        self.mcp = FastMCP("ouestcharlie-woof", icons=_SERVER_ICONS)
         self._register_tools()
         self._register_gallery_resource()
 

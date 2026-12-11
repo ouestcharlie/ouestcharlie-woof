@@ -1010,7 +1010,7 @@ requires-dist = [
 
 [[package]]
 name = "ouestcharlie-woof"
-version = "0.18.1"
+version = "0.18.2"
 source = { editable = "." }
 dependencies = [
     { name = "fastmcp" },
