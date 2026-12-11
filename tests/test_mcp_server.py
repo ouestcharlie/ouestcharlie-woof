@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 from pathlib import Path
@@ -9,7 +10,7 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from fastmcp import Context
+from fastmcp import Client, Context
 from fastmcp.exceptions import ValidationError as FastMCPValidationError
 
 from woof.agent_client import AgentClient, AgentError
@@ -847,3 +848,27 @@ async def _run_tool(server: McpServer, name: str, **arguments: Any) -> Any:
     """
     tool = await server.mcp.get_tool(name)
     return await tool.run(arguments)
+
+
+# ---------------------------------------------------------------------------
+# Server icon
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["legacy", "auto"])  # initialize and server/discover handshakes
+async def test_server_info_advertises_embedded_png_icon(server: McpServer, mode: str) -> None:
+    async with Client(server.mcp, mode=mode) as client:
+        server_info = client.server_info
+    assert server_info is not None
+    icons = server_info.icons
+    assert icons is not None and len(icons) == 1
+    icon = icons[0]
+    assert icon.mime_type == "image/png"
+    assert icon.sizes == ["96x96"]
+    prefix = "data:image/png;base64,"
+    assert icon.src.startswith(prefix)
+    png = base64.b64decode(icon.src.removeprefix(prefix))
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    width, height = int.from_bytes(png[16:20]), int.from_bytes(png[20:24])
+    assert (width, height) == (96, 96)

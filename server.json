@@ -7,11 +7,18 @@
     "source": "github"
   },
   "version": "1.0.0",
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/ouestcharlie/ouestcharlie-woof/HEAD/icon.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"]
+    }
+  ],
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "ouestcharlie-woof",
-      "version": "0.18.1",
+      "version": "0.18.2",
       "transport": {
         "type": "stdio"
       },
