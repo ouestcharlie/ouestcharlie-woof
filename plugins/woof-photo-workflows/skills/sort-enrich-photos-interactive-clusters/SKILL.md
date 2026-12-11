@@ -17,7 +17,7 @@ Files move and metadata is rewritten in place, so: **show the plan, get
 approval, execute.**
 
 For photos an activity log can match automatically, use
-`sort-enrich-photos-strava`.
+`sort-enrich-photos-strava`. To only look at photos, use `browse-photos`.
 
 ## Conventions come from the library
 

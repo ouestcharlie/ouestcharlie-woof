@@ -12,8 +12,8 @@
     {
       "name": "woof-photo-workflows",
       "source": "./plugins/woof-photo-workflows",
-      "description": "The Woof photo server (MCP) and two skills: sort a camera roll into per-event folders and write descriptions and tags into XMP sidecars — by matching a Strava activity log, or by grouping photos into day clusters and asking.",
-      "version": "0.18.0",
+      "description": "The Woof photo server (MCP) and three skills: search photos and videos and show them in the Woof gallery; sort a camera roll into per-event folders and write descriptions and tags into XMP sidecars — by matching a Strava activity log, or by grouping photos into day clusters and asking.",
+      "version": "0.18.1",
       "author": { "name": "Antoine Hue" },
       "license": "MIT",
       "keywords": ["photos", "video", "xmp", "metadata", "tags", "strava", "exif", "interactive"]

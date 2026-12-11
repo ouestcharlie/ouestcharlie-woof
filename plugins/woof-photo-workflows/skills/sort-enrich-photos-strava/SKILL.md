@@ -13,7 +13,8 @@ confidently.
 So: propose a complete plan, get approval, execute, verify.
 
 This covers what the log can explain, typically ~15% of a camera roll. The rest
-is the `sort-enrich-photos-interactive-clusters` skill.
+is the `sort-enrich-photos-interactive-clusters` skill. To only look at photos,
+use `browse-photos`.
 
 ## Conventions come from the library
 

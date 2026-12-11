@@ -5,7 +5,7 @@ activities that produced them, write captions and tags that travel with your
 files, and file a camera roll into per-event folders.
 
 The [Woof](https://github.com/ouestcharlie/ouestcharlie-woof) photo server and
-two skills, in one plugin. Installing it connects Woof; there is nothing else to
+three skills, in one plugin. Installing it connects Woof; there is nothing else to
 install apart from `uv`.
 
 ## Requirements
@@ -98,6 +98,8 @@ Claude will read your file instead of calling Strava.
 
 With the plugin installed and a library indexed, ask Claude in ordinary language:
 
+> Show me my photos from last July.
+
 > Sort the photos in my camera roll folder.
 
 Step-by-step walkthroughs live on the
@@ -107,24 +109,42 @@ log to match against.
 
 ## What's in the box
 
-Two skills, one per way of working. Each does the whole job — group, file,
-caption, verify — rather than half of it, so you never need both at once.
+Three skills: one to look at your photos, and two to sort them, one per way
+of working.
 
-### `sort-enrich-photos-strava`
+### `browse-photos`
+
+Searches the library and shows the matches in the Woof gallery. Read-only.
+Describe what you want to see in your own words:
+
+> Show me my photos from the Alps last July.
+
+> Videos taken with the Nikon in 2024.
+
+It picks the library, maps your words onto the dates, tags and cameras the
+library actually uses, loosens the search if nothing matches, and opens the
+gallery.
+
+### Sorting
+
+Each sorting skill does the whole job — group, file, caption, verify — rather
+than half of it, so you never need both at once.
+
+#### `sort-enrich-photos-strava`
 
 Matches photos to your recorded outings by timestamp, files them into folders
 named after each outing, and writes the activity's description and sport type
 into the sidecars. Detects and confirms which log entries are routine commutes
 rather than outings.
 
-### `sort-enrich-photos-interactive-clusters`
+#### `sort-enrich-photos-interactive-clusters`
 
 For everything an activity log can't explain. Groups unsorted photos by day,
 shows you the biggest group first, and files each one under the name you give
 it. Also handles tagging folders that are already filed, and renaming a tag
 across the library.
 
-Both carry the same safety net — snapshotting sidecars before anything
+Both sorting skills carry the same safety net — snapshotting sidecars before anything
 destructive, and restoring metadata a reindex discarded.
 
 **There is no settings file.** Tunable knobs and per-run decisions live in each
