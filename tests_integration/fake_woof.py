@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from woof import discovery
+from woof.build_info import current_build
 
 
 def main() -> None:
@@ -64,8 +65,19 @@ def main() -> None:
             self.server_port = self.server_address[1]
 
     server = FastBindHTTPServer(("127.0.0.1", 0), Handler)
+    # Record this environment's build, as the real daemon does: a discovery
+    # file without it reads as an older Woof, which the bridge restarts.
+    build = current_build()
     discovery.write_discovery(
-        discovery.DiscoveryInfo(pid=os.getpid(), port=server.server_address[1], token=token)
+        discovery.DiscoveryInfo(
+            pid=os.getpid(),
+            port=server.server_address[1],
+            token=token,
+            version=build.version,
+            wally_version=build.wally_version,
+            fingerprint=build.fingerprint,
+            editable=build.editable,
+        )
     )
     server.serve_forever()
 

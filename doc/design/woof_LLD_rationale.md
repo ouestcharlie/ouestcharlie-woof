@@ -82,6 +82,31 @@ If the constraints above prove unacceptable, Woof reverts to a standalone deskto
 - **`mcp-remote` as the bridge**: an existing stdio↔HTTP bridge, but it needs Node.js on every user's device. Woof's bridge is a few hundred lines of Python on the MCP SDK it already uses.
 - **An OS service started at login** (launchd, systemd, Windows service): needs an install step for each OS and runs even when no host is open. The bridge starts the daemon when it is first needed instead.
 
+### Decision: The newer build wins the shared daemon
+
+**Context**: Whichever bridge starts the daemon decides which Woof, Wally and Whitebeard code it runs. A bridge from an older environment (for example an old packaged install next to a newer plugin) can start a daemon whose Wally cannot read a library indexed by a newer Whitebeard, and every later bridge reused it without noticing: searches failed and the gallery showed nothing. During development, editing Woof did not take effect until the daemon was stopped by hand.
+
+**Chosen approach**: the bridge compares the daemon's build (version, plus a content fingerprint for an editable install, recorded in the discovery file) with its own. The newer version wins: a newer bridge restarts the daemon from its own environment, an older bridge reuses the newer daemon with a warning. At the same version, only an editable (development) install restarts a daemon running other code. No restart while an indexing run is in progress. Rules and mechanics in [woof_LLD.md §2.2](woof_LLD.md#22-discovery--single-instance-startup).
+
+**Why**:
+
+1. **A newer daemon serves an older bridge**: the bridge relays MCP messages unmodified, so any Woof version works behind it. The reverse is the failure seen in practice.
+2. **No restart loop**: a development checkout and a released plugin of the same version, both connected, would restart each other forever if any difference triggered a restart. Only the development side, where code changes are expected, restarts.
+3. **Content, not mtimes**: two environments installed from the same release have different file times but the same code. Hashing the content avoids needless restarts, and still catches an edited checkout whose version string has not changed.
+4. **Indexing is never interrupted**: an indexing run can last hours, and a later connection restarts the daemon once it is idle.
+
+**Consequences accepted**:
+
+- A restart closes the old daemon's MCP sessions, so another host connected to it loses its connection until it reconnects.
+- An older bridge keeps using a newer daemon: it gets newer behavior, logged as a warning.
+- Hashing the packages costs about 15 ms in each bridge and daemon start.
+
+**Alternatives not chosen**:
+
+- **Refuse with an error on tool calls**: the bridge would have to parse and answer JSON-RPC instead of relaying it unmodified, and the user would still have to stop the daemon by hand.
+- **One daemon per build**: brings back several Wally sidecars and indexers on the same library, which the single daemon exists to prevent.
+- **Compare versions only**: misses an edited development checkout, and an environment rebuilt from the same version.
+
 ---
 
 ## Technology Stack

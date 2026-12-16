@@ -7,7 +7,12 @@ instance, and lets a running Woof instance decide for itself when it's safe
 to shut down.
 
 Layout (both files live in ``platformdirs.user_config_dir("ouestcharlie")``):
-  woof-discovery.json  — ``{"pid": <int>, "port": <int>, "token": <str>}``, mode 0600
+  woof-discovery.json  — ``{"pid": <int>, "port": <int>, "token": <str>,
+                          "version": <str>, "wallyVersion": <str|null>,
+                          "fingerprint": <str>, "editable": <bool>}``, mode 0600.
+                          The build fields identify the Woof build the instance
+                          runs; files written by older Woof versions lack them,
+                          which reads as "unknown build".
   woof-discovery.lock   — advisory lock guarding the check-then-spawn sequence
 """
 
@@ -22,8 +27,9 @@ import secrets
 import sys
 import time
 from collections.abc import Callable, Generator
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from filelock import FileLock
 from filelock import Timeout as LockTimeout
@@ -38,6 +44,7 @@ __all__ = [
     "acquire_startup_lock",
     "describe_lock_state",
     "discovery_path",
+    "fetch_health",
     "generate_token",
     "is_pid_alive",
     "lock_owner_path",
@@ -66,10 +73,57 @@ class DiscoveryInfo:
     pid: int
     port: int
     token: str
+    # Build of the running instance (see woof.build_info). None when the file
+    # was written by an older Woof version that did not record it.
+    version: str | None = None
+    wally_version: str | None = None
+    fingerprint: str | None = None
+    editable: bool | None = None
 
     @property
     def server_url(self) -> str:
         return f"http://127.0.0.1:{self.port}"
+
+    def describe_build(self) -> str:
+        """Short human-readable build description."""
+        if self.version is None:
+            return "unknown build (instance predates build info in the discovery file)"
+        parts = [f"wally {self.wally_version or '?'}"]
+        if self.fingerprint is not None:
+            parts.append(self.fingerprint[:8])
+        if self.editable:
+            parts.append("editable")
+        return f"{self.version} ({', '.join(parts)})"
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "pid": self.pid,
+            "port": self.port,
+            "token": self.token,
+            "version": self.version,
+            "wallyVersion": self.wally_version,
+            "fingerprint": self.fingerprint,
+            "editable": self.editable,
+        }
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> DiscoveryInfo:
+        """Parse a discovery file; raises KeyError/TypeError/ValueError if malformed."""
+
+        def _opt_str(key: str) -> str | None:
+            value = data.get(key)
+            return None if value is None else str(value)
+
+        editable = data.get("editable")
+        return cls(
+            pid=int(data["pid"]),
+            port=int(data["port"]),
+            token=str(data["token"]),
+            version=_opt_str("version"),
+            wally_version=_opt_str("wallyVersion"),
+            fingerprint=_opt_str("fingerprint"),
+            editable=None if editable is None else bool(editable),
+        )
 
 
 def generate_token() -> str:
@@ -148,7 +202,7 @@ def write_discovery(info: DiscoveryInfo) -> None:
     """Atomically write the discovery file, mode 0600."""
     _APP_DIR.mkdir(parents=True, exist_ok=True)
     tmp_path = _DISCOVERY_FILE.with_suffix(".json.tmp")
-    tmp_path.write_text(json.dumps(asdict(info)), encoding="utf-8")
+    tmp_path.write_text(json.dumps(info.to_json()), encoding="utf-8")
     os.chmod(tmp_path, 0o600)
     os.replace(tmp_path, _DISCOVERY_FILE)
 
@@ -160,14 +214,23 @@ def read_discovery() -> DiscoveryInfo | None:
     except FileNotFoundError:
         return None
     try:
-        data = json.loads(raw)
-        return DiscoveryInfo(pid=int(data["pid"]), port=int(data["port"]), token=str(data["token"]))
-    except json.JSONDecodeError, KeyError, TypeError, ValueError:
+        return DiscoveryInfo.from_json(json.loads(raw))
+    except json.JSONDecodeError, KeyError, TypeError, ValueError, AttributeError:
         _log.warning("Discovery file %s is corrupt; treating as absent", _DISCOVERY_FILE)
         return None
 
 
-def remove_discovery() -> None:
+def remove_discovery(*, only_if_pid: int | None = None) -> None:
+    """Delete the discovery file.
+
+    With *only_if_pid*, delete it only if it still names that pid, so that an
+    instance still shutting down never deletes the file of the instance that
+    replaced it.
+    """
+    if only_if_pid is not None:
+        current = read_discovery()
+        if current is not None and current.pid != only_if_pid:
+            return
     with contextlib.suppress(FileNotFoundError):
         _DISCOVERY_FILE.unlink()
 
@@ -244,6 +307,34 @@ async def probe_alive(info: DiscoveryInfo, *, timeout: float = _PROBE_TIMEOUT_SE
     except HTTPError:
         return False
     return resp.status_code == 200
+
+
+async def fetch_health(
+    info: DiscoveryInfo, *, timeout: float = _PROBE_TIMEOUT_SECONDS
+) -> dict[str, Any] | None:
+    """Return the authenticated ``/healthz`` JSON body of *info*'s instance, or None.
+
+    The body carries the build fields and a ``busy`` flag (an indexing run in
+    progress). Older Woof versions answer ``{"status": "ok"}`` only: a missing
+    key means unknown.
+    """
+    try:
+        async with AsyncClient(timeout=timeout) as client:
+            resp = await client.get(
+                f"{info.server_url}/healthz",
+                headers={"Authorization": f"Bearer {info.token}"},
+            )
+    except HTTPError as exc:
+        _log.debug("Health check of Woof pid %d failed: %s", info.pid, exc)
+        return None
+    if resp.status_code != 200:
+        return None
+    try:
+        body = resp.json()
+    except ValueError as exc:
+        _log.debug("Health check of Woof pid %d returned no JSON: %s", info.pid, exc)
+        return None
+    return body if isinstance(body, dict) else None
 
 
 @dataclass(frozen=True)

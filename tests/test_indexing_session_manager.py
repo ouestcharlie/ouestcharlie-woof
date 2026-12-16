@@ -141,3 +141,20 @@ def test_eviction_cleans_up_task():
     mgr.start("lib", [])
     assert mgr.get(sid1) is None
     assert sid1 not in mgr._tasks
+
+
+def test_has_active_tracks_running_and_cancelling_sessions():
+    mgr = IndexingSessionManager()
+    assert mgr.has_active() is False
+    sid = mgr.start("lib", [])
+    assert mgr.has_active() is True
+    mgr.get(sid)["status"] = "cancelling"
+    assert mgr.has_active() is True
+    mgr.complete(sid, {})
+    assert mgr.has_active() is False
+
+
+def test_has_active_ignores_finished_sessions():
+    mgr = IndexingSessionManager()
+    mgr.fail(mgr.start("lib", []), "boom")
+    assert mgr.has_active() is False

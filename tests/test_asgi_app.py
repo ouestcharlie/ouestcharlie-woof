@@ -13,6 +13,7 @@ reproduce it). None of this depends on ``McpServer`` or any Woof tool.
 
 from __future__ import annotations
 
+import logging
 import time
 
 import pytest
@@ -20,6 +21,7 @@ from fastmcp import FastMCP
 from starlette.testclient import TestClient
 
 from woof.asgi_server import LoopbackEndpoint, bind_loopback_endpoint, build_http_asgi_app
+from woof.build_info import current_build
 from woof.discovery import ActivityTracker
 from woof.gallery_session_manager import GallerySessionManager
 from woof.http_server import build_gallery_app
@@ -52,6 +54,7 @@ def _build_app(
     token: str = "secret",
     tracker: ActivityTracker | None = None,
     handle=None,
+    indexing: IndexingSessionManager | None = None,
 ):
     """Replicates __main__.py::_run's ASGI stack assembly for testing.
 
@@ -61,12 +64,13 @@ def _build_app(
     """
     tracker = tracker or ActivityTracker()
     handle = handle or _FakeShutdownHandle()
+    indexing = indexing or IndexingSessionManager()
     mcp_app = FastMCP("test").http_app(path="/")
     gallery_app = build_gallery_app(
         GallerySessionManager(),
         None,
         endpoint.url,
-        indexing_session_manager=IndexingSessionManager(),
+        indexing_session_manager=indexing,
         token=token,
         activity_tracker=tracker,
         shutdown_handle=handle,
@@ -77,6 +81,7 @@ def _build_app(
         token=token,
         allowed_hosts=endpoint.allowed_hosts,
         activity_tracker=tracker,
+        indexing_sessions=indexing,
     )
 
 
@@ -88,6 +93,84 @@ def test_healthz_requires_bearer_token(endpoint: LoopbackEndpoint) -> None:
 
         ok = client.get("/healthz", headers={"Authorization": "Bearer secret"})
         assert ok.status_code == 200
+
+
+def test_healthz_reports_build_and_idle_state(endpoint: LoopbackEndpoint) -> None:
+    app = _build_app(endpoint)
+    build = current_build()
+    with TestClient(app, base_url=f"http://localhost:{endpoint.port}") as client:
+        body = client.get("/healthz", headers={"Authorization": "Bearer secret"}).json()
+    assert body["status"] == "ok"
+    assert body["version"] == build.version
+    assert body["fingerprint"] == build.fingerprint
+    assert body["busy"] is False
+
+
+def test_healthz_reports_busy_while_indexing(endpoint: LoopbackEndpoint) -> None:
+    indexing = IndexingSessionManager()
+    indexing.start("lib", [])
+    app = _build_app(endpoint, indexing=indexing)
+    with TestClient(app, base_url=f"http://localhost:{endpoint.port}") as client:
+        body = client.get("/healthz", headers={"Authorization": "Bearer secret"}).json()
+    assert body["busy"] is True
+
+
+def test_indexing_report_is_logged_with_session_auth(endpoint: LoopbackEndpoint, caplog) -> None:
+    indexing = IndexingSessionManager()
+    sid = indexing.start("lib", [])
+    app = _build_app(endpoint, indexing=indexing)
+    with (
+        caplog.at_level(logging.WARNING, logger="woof.http_server"),
+        TestClient(app, base_url=f"http://localhost:{endpoint.port}") as client,
+    ):
+        resp = client.post(
+            f"/indexing/{sid}/report",
+            json={"call": "sendMessage", "outcome": "threw", "detail": "dropped\nby host"},
+        )
+    assert resp.status_code == 200
+    assert "sendMessage threw: dropped by host" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"call": "eval", "outcome": "threw"},
+        {"call": "sendMessage", "outcome": "whatever"},
+        ["not", "an", "object"],
+    ],
+)
+def test_indexing_report_rejects_unknown_values(endpoint: LoopbackEndpoint, body) -> None:
+    indexing = IndexingSessionManager()
+    sid = indexing.start("lib", [])
+    app = _build_app(endpoint, indexing=indexing)
+    with TestClient(app, base_url=f"http://localhost:{endpoint.port}") as client:
+        resp = client.post(f"/indexing/{sid}/report", json=body)
+    assert resp.status_code == 400
+
+
+def test_indexing_report_truncates_detail(endpoint: LoopbackEndpoint, caplog) -> None:
+    indexing = IndexingSessionManager()
+    sid = indexing.start("lib", [])
+    app = _build_app(endpoint, indexing=indexing)
+    with (
+        caplog.at_level(logging.WARNING, logger="woof.http_server"),
+        TestClient(app, base_url=f"http://localhost:{endpoint.port}") as client,
+    ):
+        client.post(
+            f"/indexing/{sid}/report",
+            json={"call": "sendMessage", "outcome": "threw", "detail": "x" * 500},
+        )
+    assert "x" * 200 in caplog.text
+    assert "x" * 201 not in caplog.text
+
+
+def test_indexing_report_unknown_session_is_rejected(endpoint: LoopbackEndpoint) -> None:
+    app = _build_app(endpoint)
+    with TestClient(app, base_url=f"http://localhost:{endpoint.port}") as client:
+        resp = client.post(
+            "/indexing/nope/report", json={"call": "sendMessage", "outcome": "threw"}
+        )
+    assert resp.status_code in (401, 404)
 
 
 def test_keepalive_touches_activity_tracker(endpoint: LoopbackEndpoint) -> None:

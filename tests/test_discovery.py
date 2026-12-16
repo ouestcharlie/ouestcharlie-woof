@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx2
 import pytest
 
 from woof import discovery
@@ -25,6 +27,64 @@ def test_write_and_read_discovery_roundtrip() -> None:
     info = discovery.DiscoveryInfo(pid=1234, port=5678, token="tok")
     discovery.write_discovery(info)
     assert discovery.read_discovery() == info
+
+
+def test_build_fields_roundtrip() -> None:
+    info = discovery.DiscoveryInfo(
+        pid=1234,
+        port=5678,
+        token="tok",
+        version="1.2.3",
+        wally_version="1.2.0",
+        fingerprint="f" * 64,
+        editable=True,
+    )
+    discovery.write_discovery(info)
+    assert discovery.read_discovery() == info
+
+
+def test_read_discovery_without_build_fields_reads_as_unknown_build() -> None:
+    discovery.discovery_path().write_text(
+        json.dumps({"pid": 1, "port": 2, "token": "t"}), encoding="utf-8"
+    )
+    info = discovery.read_discovery()
+    assert info is not None
+    assert info.version is None
+    assert info.fingerprint is None
+    assert "unknown build" in info.describe_build()
+
+
+def test_remove_discovery_only_if_pid_keeps_another_instances_file() -> None:
+    discovery.write_discovery(discovery.DiscoveryInfo(pid=2, port=2, token="t"))
+    discovery.remove_discovery(only_if_pid=1)
+    assert discovery.read_discovery() is not None
+    discovery.remove_discovery(only_if_pid=2)
+    assert discovery.read_discovery() is None
+
+
+@pytest.mark.asyncio
+async def test_fetch_health_returns_json_body() -> None:
+    info = discovery.DiscoveryInfo(pid=os.getpid(), port=1, token="t")
+    response = MagicMock(status_code=200)
+    response.json.return_value = {"status": "ok", "busy": True}
+    with patch("httpx2.AsyncClient.get", new=AsyncMock(return_value=response)):
+        assert await discovery.fetch_health(info) == {"status": "ok", "busy": True}
+
+
+@pytest.mark.asyncio
+async def test_fetch_health_none_on_connection_error() -> None:
+    info = discovery.DiscoveryInfo(pid=os.getpid(), port=1, token="t")
+    with patch("httpx2.AsyncClient.get", side_effect=httpx2.ConnectError("refused")):
+        assert await discovery.fetch_health(info) is None
+
+
+@pytest.mark.asyncio
+async def test_fetch_health_none_on_non_json_body() -> None:
+    info = discovery.DiscoveryInfo(pid=os.getpid(), port=1, token="t")
+    response = MagicMock(status_code=200)
+    response.json.side_effect = ValueError("not json")
+    with patch("httpx2.AsyncClient.get", new=AsyncMock(return_value=response)):
+        assert await discovery.fetch_health(info) is None
 
 
 def test_write_discovery_sets_owner_only_permissions() -> None:

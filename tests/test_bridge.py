@@ -6,12 +6,18 @@ from __future__ import annotations
 import logging
 import os
 import sys
+from dataclasses import replace
 from unittest.mock import AsyncMock, patch
 
 import httpx2
 import pytest
 
 from woof import bridge, discovery
+from woof.build_info import BuildInfo
+
+# The bridge's own build in these tests: a packaged install, so no fingerprint;
+# a live packaged instance of the same version is "the same build".
+_OWN_BUILD = BuildInfo(version="1.5.0", wally_version="1.5.0", fingerprint=None, editable=False)
 
 
 @pytest.fixture(autouse=True)
@@ -20,6 +26,30 @@ def _isolated_discovery_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(discovery, "_DISCOVERY_FILE", tmp_path / "woof-discovery.json")
     monkeypatch.setattr(discovery, "_LOCK_FILE", tmp_path / "woof-discovery.lock")
     yield
+
+
+@pytest.fixture(autouse=True)
+def _fixed_own_build(monkeypatch):
+    monkeypatch.setattr(bridge, "current_build", lambda: _OWN_BUILD)
+    yield
+
+
+def _running(
+    *,
+    version: str | None = "1.5.0",
+    fingerprint: str | None = None,
+    editable: bool | None = False,
+    pid: int | None = None,
+) -> discovery.DiscoveryInfo:
+    return discovery.DiscoveryInfo(
+        pid=os.getpid() if pid is None else pid,
+        port=4321,
+        token="tok",
+        version=version,
+        wally_version=version,
+        fingerprint=fingerprint,
+        editable=editable,
+    )
 
 
 def test_spawn_woof_captures_output_to_spawn_log_instead_of_devnull() -> None:
@@ -34,7 +64,7 @@ def test_spawn_woof_captures_output_to_spawn_log_instead_of_devnull() -> None:
 
 @pytest.mark.asyncio
 async def test_ensure_woof_running_reuses_live_instance_without_spawning() -> None:
-    info = discovery.DiscoveryInfo(pid=os.getpid(), port=1234, token="tok")
+    info = _running(fingerprint=_OWN_BUILD.fingerprint)
     discovery.write_discovery(info)
 
     with (
@@ -289,3 +319,164 @@ async def test_stop_running_instance_posts_shutdown_and_removes_file() -> None:
     assert called_url[0].endswith("/shutdown")
     assert called_kwargs["headers"]["Authorization"] == "Bearer tok"
     assert discovery.read_discovery() is None
+
+
+# ---------------------------------------------------------------------------
+# Build mismatch with the running instance
+
+
+@pytest.mark.parametrize(
+    ("running_version", "running_fingerprint", "own_editable", "expected"),
+    [
+        # Both editable (running has a fingerprint, so it is editable)
+        ("1.5.0", "a" * 64, True, "reuse"),  # same code
+        ("9.9.9", "a" * 64, True, "reuse"),  # same code wins over the version string
+        ("1.5.0", "b" * 64, True, "restart"),  # dev install with changed code
+        ("1.6.0", "b" * 64, True, "keep_mismatch"),  # newer wins even over a dev install
+        # Editable bridge, packaged instance
+        ("1.5.0", None, True, "restart"),  # dev install of the same version
+        ("1.4.9", None, True, "restart"),  # running is older
+        # Packaged bridge
+        (None, None, False, "restart"),  # instance predates build info
+        ("1.5.0", None, False, "reuse"),  # same packaged version
+        ("1.4.9", None, False, "restart"),  # running is older
+        ("1.6.0", None, False, "keep_mismatch"),  # running is newer
+        ("1.5.0", "b" * 64, False, "keep_mismatch"),  # editable instance, same version
+        ("1.4.9", "b" * 64, False, "restart"),  # editable instance, older
+    ],
+)
+def test_decide_build_action(running_version, running_fingerprint, own_editable, expected) -> None:
+    own = BuildInfo(
+        version="1.5.0",
+        wally_version="1.5.0",
+        fingerprint="a" * 64 if own_editable else None,
+        editable=own_editable,
+    )
+    running = _running(
+        version=running_version,
+        fingerprint=running_fingerprint,
+        editable=None if running_version is None else running_fingerprint is not None,
+    )
+    assert bridge.decide_build_action(own, running).action == expected
+
+
+@pytest.mark.asyncio
+async def test_ensure_woof_running_restarts_idle_older_instance() -> None:
+    old = _running(version="1.4.0")
+    discovery.write_discovery(old)
+    fresh = replace(_running(fingerprint=_OWN_BUILD.fingerprint), port=9999)
+
+    async def fake_stop(info: discovery.DiscoveryInfo) -> None:
+        discovery.remove_discovery(only_if_pid=info.pid)
+
+    with (
+        patch("woof.bridge.probe_alive", new=AsyncMock(return_value=True)),
+        patch(
+            "woof.bridge.fetch_health", new=AsyncMock(return_value={"status": "ok", "busy": False})
+        ),
+        patch("woof.bridge._stop_for_restart", side_effect=fake_stop) as stop,
+        patch(
+            "woof.bridge._spawn_woof", side_effect=lambda: discovery.write_discovery(fresh)
+        ) as spawn,
+    ):
+        result = await bridge.ensure_woof_running()
+
+    stop.assert_awaited_once_with(old)
+    spawn.assert_called_once()
+    assert result == fresh
+
+
+@pytest.mark.asyncio
+async def test_ensure_woof_running_keeps_older_instance_while_indexing(caplog) -> None:
+    old = _running(version="1.4.0")
+    discovery.write_discovery(old)
+
+    with (
+        caplog.at_level(logging.WARNING, logger="woof.bridge"),
+        patch("woof.bridge.probe_alive", new=AsyncMock(return_value=True)),
+        patch(
+            "woof.bridge.fetch_health", new=AsyncMock(return_value={"status": "ok", "busy": True})
+        ),
+        patch("woof.bridge._stop_for_restart") as stop,
+        patch("woof.bridge._spawn_woof") as spawn,
+    ):
+        result = await bridge.ensure_woof_running()
+
+    assert result == old
+    stop.assert_not_called()
+    spawn.assert_not_called()
+    assert "indexing" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_ensure_woof_running_reuses_newer_instance_with_warning(caplog) -> None:
+    newer = _running(version="2.0.0")
+    discovery.write_discovery(newer)
+
+    with (
+        caplog.at_level(logging.WARNING, logger="woof.bridge"),
+        patch("woof.bridge.probe_alive", new=AsyncMock(return_value=True)),
+        patch("woof.bridge._stop_for_restart") as stop,
+        patch("woof.bridge._spawn_woof") as spawn,
+    ):
+        result = await bridge.ensure_woof_running()
+
+    assert result == newer
+    stop.assert_not_called()
+    spawn.assert_not_called()
+    assert "newer version" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_instance_without_busy_flag_counts_as_idle() -> None:
+    with patch("woof.bridge.fetch_health", new=AsyncMock(return_value={"status": "ok"})):
+        assert await bridge._instance_busy(_running()) is False
+
+
+@pytest.mark.asyncio
+async def test_stop_for_restart_posts_shutdown_and_removes_only_its_file() -> None:
+    old = _running(pid=2**30)
+    discovery.write_discovery(old)
+
+    with patch("httpx2.AsyncClient.post", new=AsyncMock()) as post:
+        await bridge._stop_for_restart(old)
+
+    post.assert_awaited_once()
+    assert post.await_args.args[0] == f"{old.server_url}/shutdown"
+    assert discovery.read_discovery() is None
+
+
+@pytest.mark.asyncio
+async def test_stop_for_restart_keeps_a_replacements_file() -> None:
+    old = _running(pid=2**30)
+    replacement = _running(pid=os.getpid())
+    discovery.write_discovery(replacement)
+
+    with patch("httpx2.AsyncClient.post", new=AsyncMock()):
+        await bridge._stop_for_restart(old)
+
+    assert discovery.read_discovery() == replacement
+
+
+@pytest.mark.asyncio
+async def test_stop_for_restart_gives_up_waiting_on_a_slow_instance(caplog) -> None:
+    old = _running(pid=os.getpid())  # never exits during the test
+
+    with (
+        caplog.at_level(logging.WARNING, logger="woof.bridge"),
+        patch("woof.bridge._RESTART_WAIT_SECONDS", 0.3),
+        patch("httpx2.AsyncClient.post", new=AsyncMock()),
+    ):
+        await bridge._stop_for_restart(old)
+
+    assert "still running" in caplog.text
+
+
+def test_diagnose_reports_build_mismatch(capsys) -> None:
+    discovery.write_discovery(_running(version="1.4.0"))
+    with patch("woof.bridge.probe_alive", new=AsyncMock(return_value=True)):
+        bridge._print_server_diagnosis()
+    out = capsys.readouterr().out
+    assert "this bridge: 1.5.0" in out
+    assert "build: 1.4.0" in out
+    assert "would restart it" in out

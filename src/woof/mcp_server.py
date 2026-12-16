@@ -20,6 +20,7 @@ from .config import LibraryConfig, WoofConfig
 from .gallery_session_manager import GallerySessionManager
 from .http_server import get_gallery_html
 from .indexing_session_manager import IndexingSessionManager
+from .request_logging import RequestLoggingMiddleware
 
 _log = logging.getLogger(__name__)
 
@@ -176,6 +177,7 @@ class McpServer:
         self.server_url = server_urls[0]
 
         self.mcp = FastMCP("ouestcharlie-woof", icons=_SERVER_ICONS)
+        self.mcp.add_middleware(RequestLoggingMiddleware())
         self._register_tools()
         self._register_gallery_resource()
 

@@ -19,6 +19,7 @@ path segment, which both authenticates and scopes the request:
   GET  /indexing/{session_id}/html                   — indexing progress HTML
   GET  /indexing/{session_id}/status                 — JSON indexing session state
   POST /indexing/{session_id}/cancel                 — request indexing cancellation
+  POST /indexing/{session_id}/report                 — indexing view reports a failed host call
   GET  /gallery-static/{path}                   — gallery JS/CSS assets from dist/
 
 where {partition} may contain slashes (e.g. "2024/2024-07").
@@ -32,6 +33,7 @@ Range/Content-Range so <video> seeking works without buffering GB-scale files
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -44,6 +46,7 @@ from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from .build_info import current_build
 from .discovery import ActivityTracker
 from .gallery_session_manager import GallerySessionManager, PageOutOfRange
 
@@ -52,6 +55,13 @@ _log = logging.getLogger(__name__)
 # Pre-built Svelte app (produced by `npm run build` in gallery/)
 _GALLERY_DIST_DIR = Path(__file__).parent / "gallery" / "dist"
 _GALLERY_DIST_HTML = _GALLERY_DIST_DIR / "index.html"
+
+# POST /indexing/{session_id}/report: the only values accepted from the view,
+# so a view can never write arbitrary text into the log.
+_REPORT_CALLS = frozenset({"updateModelContext", "sendMessage"})
+_REPORT_OUTCOMES = frozenset({"threw", "isError"})
+_REPORT_DETAIL_MAX = 200
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def _session_matches(session: Any) -> list[dict[str, Any]]:
@@ -263,8 +273,53 @@ def build_gallery_app(
             return JSONResponse({"error": "not cancellable"}, status_code=409)
         return JSONResponse({"status": "cancelling"})
 
+    async def api_indexing_report(request: Request) -> Response:
+        """Log a host call that failed in the indexing view.
+
+        The view's ``updateModelContext`` / ``sendMessage`` calls are best-effort
+        and run inside the host, so without this a host dropping the completion
+        message leaves no trace. Only whitelisted call/outcome names are
+        accepted; the free-text detail is truncated and stripped of control
+        characters.
+        """
+        if indexing_session_manager is None:
+            return JSONResponse({"error": "not configured"}, status_code=503)
+        sid = request.path_params["session_id"]
+        if indexing_session_manager.get(sid) is None:
+            return JSONResponse({"error": f"Session {sid!r} not found"}, status_code=404)
+        try:
+            body = await request.json()
+        except ValueError as exc:
+            _log.debug("Indexing report with invalid JSON body: %s", exc)
+            return JSONResponse({"error": "invalid JSON"}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "expected a JSON object"}, status_code=400)
+        call = body.get("call")
+        outcome = body.get("outcome")
+        if call not in _REPORT_CALLS or outcome not in _REPORT_OUTCOMES:
+            return JSONResponse({"error": "unknown call or outcome"}, status_code=400)
+        detail = _CONTROL_CHARS_RE.sub(" ", str(body.get("detail") or ""))[:_REPORT_DETAIL_MAX]
+        _log.warning(
+            "Indexing view (session %s…): %s %s: %s", sid[:8], call, outcome, detail or "-"
+        )
+        return JSONResponse({"status": "logged"})
+
     async def healthz(request: Request) -> Response:
-        return JSONResponse({"status": "ok"})
+        """Liveness, plus the instance's build and whether an indexing run is in progress."""
+        build = current_build()
+        busy = (
+            indexing_session_manager.has_active() if indexing_session_manager is not None else False
+        )
+        return JSONResponse(
+            {
+                "status": "ok",
+                "version": build.version,
+                "wallyVersion": build.wally_version,
+                "fingerprint": build.fingerprint,
+                "editable": build.editable,
+                "busy": busy,
+            }
+        )
 
     async def keepalive(request: Request) -> Response:
         if activity_tracker is not None:
@@ -287,6 +342,7 @@ def build_gallery_app(
         Route("/gallery/{session_id}/media/{kind}/{library}/{rest:path}", proxy_media),
         Route("/indexing/{session_id}/html", indexing_html),
         Route("/indexing/{session_id}/cancel", api_indexing_cancel, methods=["POST"]),
+        Route("/indexing/{session_id}/report", api_indexing_report, methods=["POST"]),
         Route("/indexing/{session_id}/status", api_indexing),
         Mount("/gallery-static", StaticFiles(directory=str(_GALLERY_DIST_DIR), check_dir=False)),
     ]
