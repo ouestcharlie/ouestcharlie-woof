@@ -117,3 +117,7 @@ class IndexingSessionManager:
     def get(self, session_id: str) -> dict[str, Any] | None:
         """Return the session dict, or None if not found."""
         return self._sessions.get(session_id)
+
+    def has_active(self) -> bool:
+        """True while any indexing run is still running or being cancelled."""
+        return any(s["status"] in ("running", "cancelling") for s in self._sessions.values())

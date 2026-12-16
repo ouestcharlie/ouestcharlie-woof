@@ -184,6 +184,28 @@ describe('IndexingProgress — MCP callbacks on completion', () => {
     });
   });
 
+  it('reports a rejected sendMessage to the server instead of swallowing it', async () => {
+    // The report request changes no DOM, so waitFor must poll on real timers.
+    vi.useRealTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const updateModelContext = vi.fn().mockResolvedValue(undefined);
+    const sendMessage = vi.fn().mockRejectedValue(new Error('dropped'));
+    const mcpApp = { updateModelContext, sendMessage };
+
+    mockFetch(completedSession({ totalPhotosProcessed: 1, totalDurationMs: 10 }));
+    render(IndexingProgress, {
+      props: { ...baseProps, mcpApp, mcpReady: true },
+    });
+
+    let reportCall;
+    await waitFor(() => {
+      reportCall = global.fetch.mock.calls.find(([url]) => url === 'http://localhost/indexing/abc/report');
+      expect(reportCall).toBeTruthy();
+    });
+    expect(reportCall[1].method).toBe('POST');
+    expect(JSON.parse(reportCall[1].body)).toEqual({ call: 'sendMessage', outcome: 'threw', detail: 'dropped' });
+  });
+
   it('does not call MCP callbacks before mcpReady even if status is completed', async () => {
     const updateModelContext = vi.fn().mockResolvedValue(undefined);
     const mcpApp = { updateModelContext, sendMessage: vi.fn().mockResolvedValue(undefined) };

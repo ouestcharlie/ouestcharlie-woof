@@ -1,6 +1,7 @@
 <script>
   import { onMount, onDestroy } from 'svelte';
-  import { fetchIndexingStatus, cancelIndexing } from '../lib/api.svelte.js';
+  import { fetchIndexingStatus, cancelIndexing, reportIndexingHostCall } from '../lib/api.svelte.js';
+  import { reportedHostCall } from '../lib/hostCall.js';
   import { notifyHostMeasured } from '../lib/hostSize.js';
   import * as m from '../paraglide/messages.js';
 
@@ -92,34 +93,29 @@
     }
 
     if (status === 'completed') {
-      try {
-        const summaryMarkdown = formatSummaryMarkdown(summary);
-        await mcpApp.updateModelContext({
-          content: [{ type: 'text', text: summaryMarkdown }],
-        });
-        // updateModelContext stores context for next turn but does not trigger the model.
-        // sendMessage triggers a new turn so Claude receives the summary immediately.
-        await mcpApp.sendMessage({
-          role: 'user',
-          content: [{ type: 'text', text: 'Indexing complete.' }],
-        });
-      } catch {
-        // best-effort
-      }
+      // updateModelContext stores context for next turn but does not trigger the model.
+      // sendMessage triggers a new turn so the assistant receives the summary immediately.
+      await informHost(formatSummaryMarkdown(summary), 'Indexing complete.');
     } else if (status === 'failed') {
-      try {
-        const errText = `Indexing failed: ${error ?? 'unknown error'}`;
-        await mcpApp.updateModelContext({
-          content: [{ type: 'text', text: errText }],
-        });
-        await mcpApp.sendMessage({
-          role: 'user',
-          content: [{ type: 'text', text: 'Indexing failed.' }],
-        });
-      } catch {
-        // best-effort
-      }
+      await informHost(`Indexing failed: ${error ?? 'unknown error'}`, 'Indexing failed.');
     }
+  }
+
+  // Best-effort: a failed host call never breaks the view, but is logged on the
+  // server, since the host may silently drop a view's messages.
+  async function informHost(contextText, messageText) {
+    const report = (call, outcome, detail) => reportIndexingHostCall(sessionId, call, outcome, detail);
+    const contextOk = await reportedHostCall(
+      'updateModelContext',
+      () => mcpApp.updateModelContext({ content: [{ type: 'text', text: contextText }] }),
+      report,
+    );
+    if (!contextOk) return;
+    await reportedHostCall(
+      'sendMessage',
+      () => mcpApp.sendMessage({ role: 'user', content: [{ type: 'text', text: messageText }] }),
+      report,
+    );
   }
 
   function formatSummaryMarkdown(s) {

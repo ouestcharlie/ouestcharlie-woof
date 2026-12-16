@@ -85,6 +85,21 @@ export async function cancelIndexing(sessionId) {
   await request(`/indexing/${sessionId}/cancel`, { method: 'POST' });
 }
 
+/**
+ * Record in the server log that a host call failed in the indexing view.
+ * @param {string} sessionId
+ * @param {string} call "updateModelContext" or "sendMessage"
+ * @param {'threw' | 'isError'} outcome
+ * @param {string} detail
+ */
+export async function reportIndexingHostCall(sessionId, call, outcome, detail) {
+  await request(`/indexing/${sessionId}/report`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ call, outcome, detail }),
+  });
+}
+
 function encodePartition(partition) {
   return partition.split('/').map(encodeURIComponent).join('/');
 }

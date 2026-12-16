@@ -31,6 +31,7 @@ _log.info("Woof starting — log: %s", _log_file)
 
 from woof.agent_client import AgentClient
 from woof.asgi_server import bind_loopback_endpoint, build_http_asgi_app, make_uvicorn_server
+from woof.build_info import current_build
 from woof.config import WoofConfig
 from woof.discovery import (
     ActivityTracker,
@@ -44,6 +45,9 @@ from woof.gallery_session_manager import GallerySessionManager
 from woof.http_server import build_gallery_app
 from woof.indexing_session_manager import IndexingSessionManager
 from woof.mcp_server import McpServer
+
+_build = current_build()
+_log.info("Woof build: %s", _build.describe())
 
 _token = generate_token()
 _config = WoofConfig.load()
@@ -125,7 +129,17 @@ async def _run() -> None:
             if uv_server.should_exit:
                 return
             await asyncio.sleep(0.05)
-        write_discovery(DiscoveryInfo(pid=os.getpid(), port=_endpoint.port, token=_token))
+        write_discovery(
+            DiscoveryInfo(
+                pid=os.getpid(),
+                port=_endpoint.port,
+                token=_token,
+                version=_build.version,
+                wally_version=_build.wally_version,
+                fingerprint=_build.fingerprint,
+                editable=_build.editable,
+            )
+        )
         _log.info("Woof ready — http://127.0.0.1:%d", _endpoint.port)
 
     def _request_idle_shutdown() -> None:
@@ -145,7 +159,9 @@ async def _run() -> None:
             ),
         )
     finally:
-        remove_discovery()
+        # Only our own file: a replacement instance may already have been
+        # started while this one was shutting down, and written its own file.
+        remove_discovery(only_if_pid=os.getpid())
         await _agent_client.shutdown()
 
 

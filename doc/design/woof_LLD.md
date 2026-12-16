@@ -54,10 +54,24 @@ Woof is never launched directly by the host. The host is configured to run **`wo
 
 Coordination state lives in two files under `platformdirs.user_config_dir("ouestcharlie")`:
 
-- `woof-discovery.json` — `{pid, port, token}`, mode 0600, written atomically by the daemon once it is ready to serve.
+- `woof-discovery.json` — `{pid, port, token}` plus the daemon's build (`version`, `wallyVersion`, `fingerprint` — null for a packaged install —, `editable`), mode 0600, written atomically by the daemon once it is ready to serve. A file without the build fields was written by an older Woof and reads as "unknown build".
 - `woof-discovery.lock` — an advisory `filelock` guarding the check-then-spawn sequence.
 
 `ensure_woof_running()` (bridge side) acquires the startup lock (bounded, 10 s), reads the discovery file, and probes it; if live, it returns immediately. Otherwise it removes any stale file and spawns a **detached** `python -m woof` (`start_new_session` on POSIX / `DETACHED_PROCESS` on Windows), capturing early stdout/stderr to `woof-spawn.log` — so an import-time crash before the daemon's own logging takes over is not lost to `DEVNULL` — then waits up to 15 s for a fresh discovery file. The lock serializes concurrent bridges so they never spawn competing daemons; a bridge that times out acquiring the lock falls back to waiting for the other's instance rather than failing.
+
+**Build check.** One daemon serves every bridge on the device, whichever environment started it (a packaged install, a plugin, a development checkout), and its Wally and Whitebeard sidecars run from that same environment. A bridge finding a live daemon therefore compares builds before reusing it. A packaged (deployed) install is identified by its version alone: its code cannot change without the version changing. An editable (development) install also carries a *fingerprint*, a SHA-256 of the contents of the Woof, Wally, Whitebeard and toolkit packages (bytecode excluded), computed only there: an edited checkout differs although its version string does not change. `decide_build_action()` holds the rules:
+
+| Running daemon vs this bridge | Action |
+|---|---|
+| Both editable, same fingerprint | Reuse |
+| No build info (older Woof) | Restart |
+| Older version | Restart |
+| Newer version | Reuse, with a warning |
+| Same version, bridge is an editable install with other code | Restart |
+| Same version, bridge and daemon packaged | Reuse |
+| Same version, bridge packaged, daemon editable | Reuse, with a warning |
+
+A restart is skipped (reuse, with a warning) while the daemon reports `busy` in its `/healthz` body, which it does while an indexing run is running or being cancelled: a later connection restarts it once idle. To restart, the bridge posts `/shutdown`, waits for the old process to exit (20 s by default, `WOOF_RESTART_WAIT_SECONDS`, then proceeds anyway), and spawns a daemon from its own environment, all under the startup lock. Restarting closes the old daemon's MCP sessions, so other hosts connected to it lose their connection. `woof-bridge --diagnose` prints both builds and what a bridge would do.
 
 `probe_alive()` is two-layered: a cheap pid-liveness check (`is_pid_alive`, platform-specific — a Windows process-handle query rather than `os.kill(pid, 0)`, which is unsafe there; a non-blocking zombie reap first on POSIX) **plus** an authenticated `GET /healthz`. The HTTP check catches the case where the recorded pid/port has been reused by an unrelated process.
 
@@ -80,9 +94,13 @@ Media requests have one more check, in the proxy itself (§4.1): the requested f
 
 ### 2.4 Idle shutdown & termination
 
-The daemon self-terminates when quiet. `ActivityTracker.touch()` is called on every authenticated request and bridge keepalive; `watch_idle()` polls `idle_seconds()` and, once past the idle timeout (15 min by default, `WOOF_IDLE_TIMEOUT_SECONDS`), requests shutdown once. Each bridge posts `/keepalive` every 60 s for as long as the host keeps it open, so an active connection keeps the daemon alive even without traffic. The daemon also stops on an authenticated `POST /shutdown` (what `woof-bridge --stop` sends) or on a signal, and removes the discovery file on exit. `watch_idle` is dependency-injected (the idle *decision* is separated from the uvicorn server) so it is unit-testable without a real server or wall-clock timeouts.
+The daemon self-terminates when quiet. `ActivityTracker.touch()` is called on every authenticated request and bridge keepalive; `watch_idle()` polls `idle_seconds()` and, once past the idle timeout (15 min by default, `WOOF_IDLE_TIMEOUT_SECONDS`), requests shutdown once. Each bridge posts `/keepalive` every 60 s for as long as the host keeps it open, so an active connection keeps the daemon alive even without traffic. The daemon also stops on an authenticated `POST /shutdown` (what `woof-bridge --stop` sends) or on a signal, and removes the discovery file on exit, but only if the file still names its own pid: a replacement started during its shutdown (build check, §2.2) may already have written its own. `watch_idle` is dependency-injected (the idle *decision* is separated from the uvicorn server) so it is unit-testable without a real server or wall-clock timeouts.
 
-### 2.5 Startup configuration (`config.py`)
+### 2.5 Logs
+
+Each process writes its own log file in the platform log directory: `woof.log` for the daemon, `woof-bridge.log` for the bridges. Both log their build at startup. Because one daemon serves every host, the daemon logs each MCP request at INFO (`woof.requests` logger): once per MCP session its client name and version and protocol version, then for each request the method, the client name, and the tool name for `tools/call` or the URI for `resources/read`. Tool arguments and results are never logged, as they carry library names and paths. The session id comes from the `mcp-session-id` header; stateless protocol versions have none and log `session=-`.
+
+### 2.6 Startup configuration (`config.py`)
 
 `WoofConfig` is loaded at daemon startup and holds the library definitions used by every domain. It is serialized once, by `to_dict()` on `LibraryConfig`, for both `WOOF_BACKEND_CONFIG` (agent env) and MCP tool responses; the `status` key is added by the MCP server, not `LibraryConfig`, so the config stays unaware of MCP concerns.
 
@@ -126,11 +144,13 @@ The gallery is a Svelte application (compiled to vanilla JS, bundled with Vite) 
 
 The gallery routes are served by the daemon (§2), on the same loopback port as `/mcp`. Photo data never passes through the MCP channel.
 
-**URL scheme.** Every session-scoped route carries its session id as the second path segment: `/gallery/{session_id}/…` (HTML, results, result pages, media) and `/indexing/{session_id}/…` (HTML, status, cancel). The session id is both the credential (§2.3) and the key of the data served. Media routes continue with `{kind}/{library}/{partition}/{file}`, where `{partition}` may contain slashes (e.g. `2024/2024-07`).
+**URL scheme.** Every session-scoped route carries its session id as the second path segment: `/gallery/{session_id}/…` (HTML, results, result pages, media) and `/indexing/{session_id}/…` (HTML, status, cancel, report). The session id is both the credential (§2.3) and the key of the data served. Media routes continue with `{kind}/{library}/{partition}/{file}`, where `{partition}` may contain slashes (e.g. `2024/2024-07`).
 
 **Runtime model.** There is one ASGI app and one uvicorn server. `asgi_server.build_http_asgi_app` mounts the FastMCP app at `/mcp` and the gallery app at `/`, under one Starlette app that carries FastMCP's lifespan (so the MCP server's startup and shutdown still run), then wraps it in the middleware of §2.3. The FastMCP app is built with `http_app(path="/")`, not `path="/mcp"`: the `/mcp` mount strips that prefix, so an inner route at `/mcp` would never match. uvicorn serves a socket bound before the app starts, so the server's URLs are known when the MCP server is built and can go into tool results.
 
 MCP tool calls and HTTP requests share one event loop on one OS thread. **Any synchronous work in a request handler or tool that runs longer than ~1 ms must be offloaded via `loop.run_in_executor`**: blocking the loop stalls HTTP responses and MCP messages together. Calls to Wally are async and awaited directly.
+
+**Indexing view reports.** The indexing view's `updateModelContext` / `sendMessage` calls run inside the host, which may reject them or silently drop them. A failure never breaks the view, but the view posts it to `POST /indexing/{session_id}/report` and the daemon logs it at WARNING. Only the call names `updateModelContext` / `sendMessage` and the outcomes `threw` / `isError` are accepted; the detail text is truncated to 200 characters and stripped of control characters, so a view cannot write arbitrary text into the log.
 
 **Media proxy.** All media (thumbnails, previews, video) is forwarded to Wally's HTTP server. Woof has no direct access to backend storage: it is a pure proxy, which keeps the storage abstraction inside Wally. Before forwarding, the proxy checks that the session exists (404 otherwise) and that the requested file is one of its matches, including those of chained sessions (403 otherwise): a valid session id alone does not open other files. The `{library}` segment selects the Wally sidecar; `AgentClient.get_wally_connection(library_name)` returns its `(http_port, token)` on every request, so a restarted sidecar is picked up. If the sidecar is not running, Woof returns `503`. The proxy streams bodies with no read timeout and forwards `Range`/`Content-Range`, so `<video>` seeking works without buffering large files.
 
@@ -209,7 +229,7 @@ stdio needs no port management, network exposure, or auth layer; the OS process 
 
 ### 5.2 Agent launch and Wally connection
 
-Woof passes the library configuration to every agent as the `WOOF_BACKEND_CONFIG` environment variable (JSON, §2.5).
+Woof passes the library configuration to every agent as the `WOOF_BACKEND_CONFIG` environment variable (JSON, §2.6).
 
 Wally is started with a fresh random `WOOF_AGENT_TOKEN`. Its stdin is closed and its stderr merged into stdout. Once its HTTP server is bound to an OS-assigned port, Wally prints `WALLY_READY port=<n>`; Woof reads stdout until that line (30 s timeout; other lines are logged as warnings) and so needs no pre-assigned port. Woof then opens the MCP session at `http://127.0.0.1:<n>/mcp` with `Authorization: Bearer <token>`, and uses the same port and token for the media proxy (§4.1). If Wally exits before the line, or the MCP `initialize` handshake fails, the start fails and the error reaches the caller (it is not wrapped as an `AgentError`, see [AGENTS.md](../../AGENTS.md)). On Windows the child gets `CREATE_NO_WINDOW`, so a daemon with no console does not open a visible one.
 
