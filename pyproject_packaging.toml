@@ -1,6 +1,6 @@
 [project]
 name = "ouestcharlie-woof"
-version = "0.18.2"
+version = "0.19.0"
 description = "The MCP-App Photo Gallery"
 requires-python = "==3.14.*"
 readme = "README.md"
@@ -22,8 +22,8 @@ dependencies = [
     "uvicorn>=0.55.0",
     "platformdirs>=4.0",
     "filelock>=3.13",
-    "ouestcharlie-whitebeard~=0.18",
-    "ouestcharlie-wally~=0.18",
+    "ouestcharlie-whitebeard~=0.19",
+    "ouestcharlie-wally~=0.19",
 ]
 
 [project.urls]

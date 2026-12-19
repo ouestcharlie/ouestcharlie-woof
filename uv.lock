@@ -939,7 +939,7 @@ wheels = [
 
 [[package]]
 name = "ouestcharlie-py-toolkit"
-version = "0.18.0"
+version = "0.19.0"
 source = { editable = "../ouestcharlie/packages/py-toolkit" }
 dependencies = [
     { name = "av" },
@@ -974,7 +974,7 @@ requires-dist = [
 
 [[package]]
 name = "ouestcharlie-wally"
-version = "0.18.0"
+version = "0.19.0"
 source = { editable = "../ouestcharlie/packages/wally" }
 dependencies = [
     { name = "mcp" },
@@ -995,7 +995,7 @@ requires-dist = [
 
 [[package]]
 name = "ouestcharlie-whitebeard"
-version = "0.18.0"
+version = "0.19.0"
 source = { editable = "../ouestcharlie/packages/whitebeard" }
 dependencies = [
     { name = "mcp" },
@@ -1010,7 +1010,7 @@ requires-dist = [
 
 [[package]]
 name = "ouestcharlie-woof"
-version = "0.18.2"
+version = "0.19.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastmcp" },
