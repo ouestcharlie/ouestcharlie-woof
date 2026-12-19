@@ -9,7 +9,7 @@ import logging
 import textwrap
 from collections.abc import Callable
 from importlib.resources import files
-from typing import Annotated, Any
+from typing import Annotated, Any, TypedDict
 
 from fastmcp import Context, FastMCP
 from fastmcp.apps import AppConfig, ResourceCSP
@@ -85,6 +85,15 @@ def _json_coercer(expected_type: type, param_name: str) -> Callable[[Any], Any]:
 # safe here because the tool bodies only read these arguments, never mutate them.
 JsonStrList = Annotated[list[str], BeforeValidator(_json_coercer(list, "argument"))]
 JsonDict = Annotated[dict[str, Any], BeforeValidator(_json_coercer(dict, "argument"))]
+
+
+# One entry of ``get_summary``'s result: a library and its summary (or ``{"error": ...}``).
+# Typed so the output schema declares its items: ``list[Any]`` gives ``"items": {}``, which the
+# MCP Inspector flags and some clients mishandle. No docstring: it would be sent as the schema's
+# description in tools/list.
+class LibrarySummary(TypedDict):
+    name: str
+    summary: dict[str, Any]
 
 
 class McpServer:
@@ -219,32 +228,25 @@ class McpServer:
             library_name: str = "",
             filters: JsonDict = {},  # noqa: B006 — pydantic Field(default_factory) supplies the real default
             full_text_filter: JsonDict = {},  # noqa: B006
-        ) -> list[Any] | dict[str, Any]:
+        ) -> list[LibrarySummary]:
             args: dict[str, Any] = {}
             if filters:
                 args["filters"] = filters
             if full_text_filter:
                 args["full_text_filter"] = full_text_filter
 
-            if library_name:
-                library = self._require_library(library_name)
-                try:
-                    summary: dict[str, Any] = await self._agent.call_tool(
-                        "wally", "get_summary", args, library
-                    )
-                    return summary
-                except AgentError as exc:
-                    _log.error("get_summary(%r) failed: %s", library_name, exc)
-                    return {"error": str(exc)}
-
-            result = []
-            for b in self.config.libraries:
+            libraries = (
+                [self._require_library(library_name)] if library_name else self.config.libraries
+            )
+            result: list[LibrarySummary] = []
+            for b in libraries:
+                summary: dict[str, Any]
                 try:
                     summary = await self._agent.call_tool("wally", "get_summary", args, b)
                 except AgentError as exc:
                     _log.error("get_summary(%r) failed: %s", b.name, exc)
                     summary = {"error": str(exc)}
-                result.append({"name": b.name, "summary": summary})
+                result.append(LibrarySummary(name=b.name, summary=summary))
             return result
 
         # Docstring assigned before registration — the decorator below reads
@@ -256,9 +258,8 @@ class McpServer:
             per-field ranges, facets (``mediaType``, ``videoCodec``, ``tags``) and
             ``hasAudio`` counts, each only when matching items have a value. ``tags``
             counts are per hierarchy node, ancestors included (``"Places"``,
-            ``"Places|Europe"``, …). Without ``library_name``: a list of
-            ``{"name", "summary"}``, one per library. Reflects the index, not the
-            files on disk.
+            ``"Places|Europe"``, …), in a list of ``{"name", "summary"}``, one per
+            library. Reflects the index, not the files on disk.
 
             Args:
                 library_name: Library to query. Omitted: every library.

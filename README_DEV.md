@@ -174,6 +174,9 @@ needed), this exercises the actual production path, gallery routes included:
 npx @modelcontextprotocol/inspector .venv/bin/woof-bridge
 ```
 
+Or `make inspect`: it prints which Woof instance the bridge will use (`--diagnose`), then
+opens the Inspector on the bridge. `make inspect STOP=1` stops the running instance first.
+
 Trade-off versus `fastmcp dev inspector`: no `--reload` auto-restart on file edits. During
 iteration, stop the persistent instance (`.venv/bin/woof-bridge --stop`) so the next Inspector
 connection lazily starts a fresh one with your changes.

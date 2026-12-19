@@ -41,7 +41,8 @@ Every install runs the same command, which starts Woof from PyPI:
 uv tool run --python 3.14 --from ouestcharlie-woof@latest woof-bridge
 ```
 
-**Prerequisite:** [uv](https://docs.astral.sh/uv/getting-started/installation/). On macOS, also
+**Prerequisite:** [uv](https://docs.astral.sh/uv/getting-started/installation/), except for the Claude
+Desktop extension, which runs on the uv that Claude Desktop ships. On macOS, also
 `brew install inih brotli gettext`.
 
 | You use | Install | Includes |

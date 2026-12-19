@@ -1,4 +1,8 @@
-.PHONY: pack plugin build-gallery test-gallery test-python test-python-int smoke
+.PHONY: pack plugin build-gallery test-gallery test-python test-python-int smoke inspect
+
+# MCP Inspector, pinned (npx downloads it on first use). Same version as the ouestcharlie
+# repo's inspect-wally / inspect-whitebeard. Override: make inspect INSPECTOR="npx -y @modelcontextprotocol/inspector@latest"
+INSPECTOR ?= npx -y @modelcontextprotocol/inspector@2.13.0
 
 BUNDLES_DIR := bundles
 PLUGIN_NAME := woof-photo-workflows
@@ -70,3 +74,14 @@ smoke:
 	if [ -f "$$DISC" ]; then echo "FAIL: discovery file not removed on shutdown"; cat "$$LOG"; exit 1; fi; \
 	if grep -qi "error\|traceback" "$$LOG"; then echo "FAIL: errors in log"; cat "$$LOG"; exit 1; fi; \
 	echo "OK: smoke test passed"
+
+## Open the MCP Inspector on Woof: make inspect [STOP=1]
+## The Inspector runs the venv's woof-bridge over stdio, which proxies to the shared HTTP Woof
+## instance and starts one if none is running: the real production path, gallery routes
+## included. An editable bridge restarts an instance running other code (not while it
+## indexes), so clients connected to it, Claude Desktop included, switch to this build.
+## STOP=1 stops the running instance first (woof-bridge --stop), for a fresh start.
+## Libraries come from Woof's own config: register them with register_library.
+inspect:
+	@$(if $(STOP),.venv/bin/woof-bridge --stop;) .venv/bin/woof-bridge --diagnose
+	$(INSPECTOR) --web --transport stdio -- $(CURDIR)/.venv/bin/woof-bridge

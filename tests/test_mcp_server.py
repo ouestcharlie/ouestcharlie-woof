@@ -249,6 +249,38 @@ async def test_tool_list_stays_small(server: McpServer) -> None:
     assert size < 8000, size
 
 
+def _empty_subschemas(schema: Any, path: str = "$") -> list[str]:
+    """Paths of ``{}`` subschemas, which accept anything.
+
+    ``default``, ``const``, ``examples`` and ``enum`` hold values, not schemas: skipped.
+    """
+    found: list[str] = []
+    if isinstance(schema, dict):
+        if not schema:
+            found.append(path)
+        for key, value in schema.items():
+            if key in ("default", "const", "examples", "enum"):
+                continue
+            if key in ("properties", "$defs", "definitions", "patternProperties"):
+                for name, sub in value.items():
+                    found += _empty_subschemas(sub, f"{path}.{key}.{name}")
+            elif isinstance(value, (dict, list)):
+                found += _empty_subschemas(value, f"{path}.{key}")
+    elif isinstance(schema, list):
+        for i, sub in enumerate(schema):
+            found += _empty_subschemas(sub, f"{path}[{i}]")
+    return found
+
+
+@pytest.mark.asyncio
+async def test_tool_schemas_declare_every_value(server: McpServer) -> None:
+    """No ``{}`` subschema: the MCP Inspector flags it and some clients refuse it."""
+    for tool in await server.mcp.list_tools():
+        mcp_tool = tool.to_mcp_tool()
+        for kind, schema in (("input", mcp_tool.inputSchema), ("output", mcp_tool.outputSchema)):
+            assert _empty_subschemas(schema or {"type": "object"}) == [], (mcp_tool.name, kind)
+
+
 # ---------------------------------------------------------------------------
 # index_library
 # ---------------------------------------------------------------------------
@@ -420,6 +452,34 @@ async def test_index_library_on_error_cancelled_calls_cancelled(server: McpServe
 # ---------------------------------------------------------------------------
 # get_summary
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_get_summary_always_returns_a_list(server: McpServer) -> None:
+    """One shape with or without library_name: a list of {name, summary}."""
+    mock = AsyncMock(return_value={"mediaCount": 3})
+    with patch.object(server._agent, "call_tool", new=mock):
+        tool_fn = await _get_tool(server, "get_summary")
+        expected = [{"name": "testlib", "summary": {"mediaCount": 3}}]
+        assert await tool_fn(library_name="testlib") == expected
+        assert await tool_fn() == expected
+
+
+@pytest.mark.asyncio
+async def test_get_summary_reports_agent_error_in_the_entry(server: McpServer) -> None:
+    mock = AsyncMock(side_effect=AgentError("index missing"))
+    with patch.object(server._agent, "call_tool", new=mock):
+        tool_fn = await _get_tool(server, "get_summary")
+        result = await tool_fn(library_name="testlib")
+        assert result == [{"name": "testlib", "summary": {"error": "index missing"}}]
+
+
+@pytest.mark.asyncio
+async def test_get_summary_output_schema_is_a_list(server: McpServer) -> None:
+    tool = (await server.mcp.get_tool("get_summary")).to_mcp_tool()
+    result_schema = tool.outputSchema["properties"]["result"]
+    assert result_schema["type"] == "array"
+    assert "anyOf" not in result_schema
 
 
 @pytest.mark.asyncio
