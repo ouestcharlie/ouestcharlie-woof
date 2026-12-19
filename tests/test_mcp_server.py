@@ -277,7 +277,7 @@ async def test_tool_schemas_declare_every_value(server: McpServer) -> None:
     """No ``{}`` subschema: the MCP Inspector flags it and some clients refuse it."""
     for tool in await server.mcp.list_tools():
         mcp_tool = tool.to_mcp_tool()
-        for kind, schema in (("input", mcp_tool.inputSchema), ("output", mcp_tool.outputSchema)):
+        for kind, schema in (("input", mcp_tool.input_schema), ("output", mcp_tool.output_schema)):
             assert _empty_subschemas(schema or {"type": "object"}) == [], (mcp_tool.name, kind)
 
 
@@ -477,7 +477,7 @@ async def test_get_summary_reports_agent_error_in_the_entry(server: McpServer) -
 @pytest.mark.asyncio
 async def test_get_summary_output_schema_is_a_list(server: McpServer) -> None:
     tool = (await server.mcp.get_tool("get_summary")).to_mcp_tool()
-    result_schema = tool.outputSchema["properties"]["result"]
+    result_schema = tool.output_schema["properties"]["result"]
     assert result_schema["type"] == "array"
     assert "anyOf" not in result_schema
 

@@ -71,7 +71,7 @@ Every `except` block must log the exception. Use `%s` against the `exc` variable
 
 Exceptions that are re-raised still need a log before the `raise`.
 
-**Do not wrap startup/subprocess exceptions as `AgentError`** — tools like `get_summary` catch `AgentError` and swallow it as a null result. Non-`AgentError` exceptions propagate to FastMCP and surface visibly in MCP inspector. Only raise `AgentError` for tool-level failures (bad result, protocol errors), not for sidecar startup failures.
+**Do not wrap startup/subprocess exceptions as `AgentError`** — tools like `get_summary` catch `AgentError` and turn it into an `{"error": ...}` summary for that library, inside the returned list. Non-`AgentError` exceptions propagate to FastMCP and surface visibly in MCP inspector. Only raise `AgentError` for tool-level failures (bad result, protocol errors), not for sidecar startup failures.
 
 The daemon runs in the background with no terminal, and the host only sees the bridge:
 an exception that is not logged is invisible. Its log is the only record.

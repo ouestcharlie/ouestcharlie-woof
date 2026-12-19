@@ -253,13 +253,15 @@ class McpServer:
         # __doc__ immediately to build the tool description.
         _get_summary_tool.__doc__ = """Compute aggregate statistics for photos matching a filter.
 
-            An empty ``filters`` summarizes the whole library: use it to learn the
-            library's tags and date range before searching. Returns ``mediaCount``,
-            per-field ranges, facets (``mediaType``, ``videoCodec``, ``tags``) and
-            ``hasAudio`` counts, each only when matching items have a value. ``tags``
-            counts are per hierarchy node, ancestors included (``"Places"``,
-            ``"Places|Europe"``, …), in a list of ``{"name", "summary"}``, one per
-            library. Reflects the index, not the files on disk.
+            An empty ``filters`` summarizes the whole library: use it when tags or
+            the date range must match the library's own spelling. Returns a list of
+            ``{"name", "summary"}``, one per library (one entry when ``library_name``
+            is given); a library that fails has ``{"error": ...}`` as its summary.
+            Each summary has ``mediaCount``, per-field ranges, facets (``mediaType``,
+            ``videoCodec``, ``tags``) and ``hasAudio`` counts, each only when matching
+            items have a value. ``tags`` counts are per hierarchy node, ancestors
+            included (``"Places"``, ``"Places|Europe"``, …). Reflects the index, not
+            the files on disk.
 
             Args:
                 library_name: Library to query. Omitted: every library.
