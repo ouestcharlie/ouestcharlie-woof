@@ -2,7 +2,7 @@
   "mcpServers": {
     "ouestcharlie-woof": {
       "command": "uv",
-      "args": ["tool", "run", "--python", "3.14", "--from", "ouestcharlie-woof~=0.18.0", "woof-bridge"]
+      "args": ["tool", "run", "--python", "3.14", "--from", "ouestcharlie-woof~=0.19.0", "woof-bridge"]
     }
   }
 }
