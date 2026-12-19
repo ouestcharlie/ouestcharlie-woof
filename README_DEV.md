@@ -4,7 +4,7 @@ Woof is the central controller for OuEstCharlie. It bridges Claude Desktop with 
 
 ## Roles
 
-1. **MCP server** → Claude Desktop: exposes `register_library`, `unregister_library`, `list_libraries`, `get_status`, `index_library`, `search_photos`, `browse_gallery`
+1. **MCP server** → Claude Desktop: exposes `register_library`, `unregister_library`, `list_libraries`, `get_summary`, `index_library`, `search_photos`, `browse_gallery`
 2. **MCP client** → agents: launches Whitebeard and Wally as stdio child processes and calls their tools
 3. **HTTP server**: serves thumbnail/preview AVIF containers on `127.0.0.1:<random port>` for the gallery iframe
 
@@ -173,6 +173,9 @@ needed), this exercises the actual production path, gallery routes included:
 ```bash
 npx @modelcontextprotocol/inspector .venv/bin/woof-bridge
 ```
+
+Or `make inspect`: it prints which Woof instance the bridge will use (`--diagnose`), then
+opens the Inspector on the bridge. `make inspect STOP=1` stops the running instance first.
 
 Trade-off versus `fastmcp dev inspector`: no `--reload` auto-restart on file edits. During
 iteration, stop the persistent instance (`.venv/bin/woof-bridge --stop`) so the next Inspector

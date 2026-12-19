@@ -6,14 +6,16 @@ import asyncio
 import base64
 import json
 import logging
+import textwrap
 from collections.abc import Callable
 from importlib.resources import files
-from typing import Annotated, Any
+from typing import Annotated, Any, TypedDict
 
 from fastmcp import Context, FastMCP
 from fastmcp.apps import AppConfig, ResourceCSP
 from mcp.types import Icon, ToolAnnotations
 from pydantic import BeforeValidator
+from wally.tool_docs import FILTERS_DOC, FULL_TEXT_FILTER_DOC, SORT_BY_DOC, SORT_ORDER_DOC
 
 from .agent_client import AgentClient, AgentError
 from .config import LibraryConfig, WoofConfig
@@ -23,6 +25,20 @@ from .indexing_session_manager import IndexingSessionManager
 from .request_logging import RequestLoggingMiddleware
 
 _log = logging.getLogger(__name__)
+
+
+def _arg_doc(text: str) -> str:
+    """Indent a multi-line argument description shared with Wally for embedding in an
+    ``Args:`` section, so the docstring parser attaches it to its parameter."""
+    first, _, rest = text.partition("\n")
+    return first + ("\n" + textwrap.indent(rest, " " * 20) if rest else "")
+
+
+# FastMCP keeps only the docstring text before its first section: ``Args:`` become
+# parameter descriptions and ``Returns:`` is dropped. What the model needs to know
+# about a result is therefore written in the description itself.
+_FILTERS_ARG = _arg_doc(FILTERS_DOC)
+_FULL_TEXT_FILTER_ARG = _arg_doc(FULL_TEXT_FILTER_DOC)
 
 _GALLERY_URI = "ui://gallery/ouestcharlie"
 
@@ -36,70 +52,6 @@ _SERVER_ICONS = [
         sizes=["96x96"],
     )
 ]
-
-# Mirrors wally.agent.FILTER_SYNTAX_DOC (kept as a separate copy rather than imported
-# Shared filter-syntax documentation, embedded in both search_photos and
-# get_summary's docstrings. Kept textually identical to Wally's copy of the same
-# constant so the two MCP layers present the same filter/full-text vocabulary.
-# Sort documentation lives in _SORT_SYNTAX_DOC (search_photos only) — get_summary
-# has no sort argument.
-_FILTER_SYNTAX_DOC = """\
-filters: Filter expression. Three forms are accepted:
-
-    **Single field** — one ``{"fieldName": value}`` dict::
-
-        # media captured during an activity — full timestamps on both bounds
-        {"dateTaken": {"min": "2026-07-15T07:46:41", "max": "2026-07-15T09:37:05"}}
-
-    **``{"all": [...]}``** — AND group (all must match)::
-
-        # 4K Nikon shots in 2024
-        {"all": [
-            {"dateTaken": {"min": "2024", "max": "2024"}},
-            {"make": "nikon"},
-            {"width": {"min": 3840}}
-        ]}
-
-    **``{"any": [...]}``** — OR group (at least one must match)::
-
-        # Photos shot on Nikon OR Canon
-        {"any": [{"make": "nikon"}, {"make": "canon"}]}
-
-    Groups can be nested::
-
-        # 2024 photos on Nikon OR Canon
-        {"all": [
-            {"dateTaken": {"min": "2024", "max": "2024"}},
-            {"any": [{"make": "nikon"}, {"make": "canon"}]}
-        ]}
-
-    Tags are hierarchical paths separated by "|" (e.g. "Places|Europe|France").
-    A path matches that tag and everything below it; a bare name matches that
-    name at any level of the hierarchy. Matching ignores case ("paris" finds
-    "Paris"). Tags are cumulative (AND relationship):
-        # everything tagged Famille AND Vacances
-        {"tags": ["Famille", "Vacances"]}
-        # everything under Places > Europe, at any depth
-        {"tags": ["Places|Europe"]}
-full_text_filter: Full-text search over one or more TEXT-typed
-    fields. Schema::
-
-        {"query": "Canyon", "columns": ["description"]}
-
-    ``query`` is a single search string applied across all listed
-    columns. ``columns`` must be entry_attr names of TEXT-typed
-    fields (see ``list_search_fields`` → ``full_text_search.fields``).
-    Results are relevance-ranked and each match includes ``_score``.
-    Compatible with ``filters`` (SQL predicates applied on top of FTS)."""
-
-# Sort documentation for search_photos only. Kept textually identical to Wally's
-# copy. Not part of _FILTER_SYNTAX_DOC because get_summary shares that block and
-# accepts no sort argument.
-_SORT_SYNTAX_DOC = """\
-sort_by: Field name to sort results by — one of the ``list_search_fields``
-    names marked ``sortable`` (e.g. ``dateTaken``, ``rating``). Defaults to
-    ``dateTaken``. Unknown or non-sortable names are rejected.
-sort_order: ``asc`` or ``desc`` (default ``desc``)."""
 
 
 def _json_coercer(expected_type: type, param_name: str) -> Callable[[Any], Any]:
@@ -133,6 +85,15 @@ def _json_coercer(expected_type: type, param_name: str) -> Callable[[Any], Any]:
 # safe here because the tool bodies only read these arguments, never mutate them.
 JsonStrList = Annotated[list[str], BeforeValidator(_json_coercer(list, "argument"))]
 JsonDict = Annotated[dict[str, Any], BeforeValidator(_json_coercer(dict, "argument"))]
+
+
+# One entry of ``get_summary``'s result: a library and its summary (or ``{"error": ...}``).
+# Typed so the output schema declares its items: ``list[Any]`` gives ``"items": {}``, which the
+# MCP Inspector flags and some clients mishandle. No docstring: it would be sent as the schema's
+# description in tools/list.
+class LibrarySummary(TypedDict):
+    name: str
+    summary: dict[str, Any]
 
 
 class McpServer:
@@ -171,7 +132,6 @@ class McpServer:
         self._agent = agent_client
         self._sessions = session_manager
         self._indexing_sessions = indexing_session_manager
-        self._library_fields: dict[str, dict[str, Any]] = {}  # library name → full Wally response
         self._token = token
         self.server_urls = server_urls
         self.server_url = server_urls[0]
@@ -197,35 +157,21 @@ class McpServer:
         ) -> dict[str, Any]:
             """Register a photo library, or update a registered one.
 
-            Registering again under an existing ``name`` replaces that
-            library's configuration — use it to change its path, type or
-            excluded tag prefixes.
+            Registering again under an existing ``name`` replaces its configuration.
+            Run ``index_library`` before searching a new library. Returns the
+            configuration; ``reindexRequired: true`` when the excluded prefixes of a
+            registered library change (run ``index_library`` with
+            ``force_full_index=True``).
 
             Args:
                 name: Unique label for this library (e.g. "kDrive Photos").
                 path: Absolute path to the photo root directory.
-                library_type: Storage type. Use ``"filesystem"`` for a normal
-                    local folder (default) or ``"cloud_mount"`` for a
-                    FUSE/Windows-CF-API cloud-sync folder (kDrive, OneDrive,
-                    Google Drive, Dropbox).
-                excluded_tag_prefixes: Tags kept out of the index (not
-                    searchable, not in facets or the gallery; left untouched
-                    in the XMP sidecars). Tags are ``|``-separated paths; a tag
-                    is excluded when it equals a prefix or sits below it, by
-                    whole levels, ignoring case: ``"darktable"`` excludes
-                    ``Darktable|format|jpg`` but not ``darktable-fans``.
-                    Example: ``["darktable", "Lightroom|Internal"]``. ``[]``
-                    disables the filter. Omitted: ``["darktable"]`` (darktable's
-                    automatic tags) for a new library; the current value for a
-                    registered one.
-
-            Returns:
-                The library configuration (``name``, ``path``, ``type``,
-                ``excluded_tag_prefixes``, …) and ``status``. When the
-                excluded tag prefixes of a registered library change, also
-                ``reindexRequired: true`` and a ``message``: tags already
-                indexed only change after a full reindex
-                (``index_library`` with ``force_full_index=True``).
+                library_type: ``"filesystem"`` (default) or ``"cloud_mount"`` for a
+                    cloud-sync folder (kDrive, OneDrive, Google Drive, Dropbox).
+                excluded_tag_prefixes: Tags kept out of the index (sidecars are left
+                    untouched): a ``|``-separated tag equal to or below a prefix, by
+                    whole levels, ignoring case. ``[]`` disables it. Omitted: the
+                    current value, or ``["darktable"]`` for a new library.
             """
             existing = self.config.get_library(name)
             if excluded_tag_prefixes is None and existing is not None:
@@ -255,25 +201,12 @@ class McpServer:
             library_name: str,
             purge_metadata: bool = False,
         ) -> dict[str, Any]:
-            """Unregister a photo library.
-
-            By default this only removes the library from Woof's configuration —
-            nothing on disk is touched, and the library can be re-registered
-            later at the same path. Photos and XMP sidecars are always left
-            intact.
+            """Unregister a photo library. Photos and XMP sidecars are never touched.
 
             Args:
-                library_name: Name of the library to unregister (from
-                    list_libraries).
-                purge_metadata: When True, also delete the library's
-                    ``.ouestcharlie/`` metadata directory (manifests, index,
-                    thumbnails, previews) at the library root. XMP sidecars are
-                    never deleted. Defaults to False.
-
-            Returns:
-                ``name`` — the library that was unregistered.
-                ``status`` — ``"removed"``.
-                ``metadataPurged`` — True if ``.ouestcharlie/`` was deleted.
+                library_name: Name of the library to unregister.
+                purge_metadata: Also delete the library's ``.ouestcharlie/`` folder
+                    (index, thumbnails, previews). Defaults to False.
             """
             library = self._require_library(library_name)
             if purge_metadata:
@@ -287,118 +220,53 @@ class McpServer:
 
         @mcp.tool(annotations=ToolAnnotations(read_only_hint=True))
         async def list_libraries() -> dict[str, Any]:
-            """List all registered photo libraries."""
+            """List the registered photo libraries: ``name``, ``path`` and ``type``
+            of each. Pass ``name`` as ``library_name`` to the other tools."""
             return {"libraries": [b.to_dict() for b in self.config.libraries]}
-
-        @mcp.tool(annotations=ToolAnnotations(read_only_hint=True))
-        async def list_search_fields(library_name: str = "") -> dict[str, Any]:
-            """List all searchable photo fields with their types and filter formats.
-
-            Returns a ``fields`` list of descriptors. Use the field names and formats
-            described here when constructing the ``filters`` argument for
-            ``search_photos`` and ``get_summary``.
-            The same ``name`` values are used as ``sort_by`` keys —
-            only fields marked ``sortable`` may be passed to ``sort_by``.
-
-            Args:
-                library_name: Name of the library to query. Defaults to the
-                    first registered library when omitted.
-
-            Returns:
-                ``name`` — the library these fields belong to.
-                ``fields`` — list of field descriptors, each with:
-                    ``name`` — field name to use as key in ``filters`` and as ``sort_by``.
-                    ``type`` — semantic type (DATE_RANGE, INT_RANGE, STRING_COLLECTION,
-                        STRING_MATCH, GPS_BOX, DESCRIPTIVE).
-                    ``filterFormat`` — description of the expected value format.
-                    ``sortable`` — True if this field can be used as a ``sort_by`` key.
-            """
-            if not self.config.libraries:
-                return {}
-            if library_name:
-                library = self._require_library(library_name)
-            else:
-                library = self.config.libraries[0]
-            raw = await self._get_fields_raw(library)
-            return {"name": library.name, **raw}
 
         async def _get_summary_tool(
             library_name: str = "",
             filters: JsonDict = {},  # noqa: B006 — pydantic Field(default_factory) supplies the real default
             full_text_filter: JsonDict = {},  # noqa: B006
-        ) -> list[Any] | dict[str, Any]:
+        ) -> list[LibrarySummary]:
             args: dict[str, Any] = {}
             if filters:
                 args["filters"] = filters
             if full_text_filter:
                 args["full_text_filter"] = full_text_filter
 
-            if library_name:
-                library = self._require_library(library_name)
-                try:
-                    summary: dict[str, Any] = await self._agent.call_tool(
-                        "wally", "get_summary", args, library
-                    )
-                    return summary
-                except AgentError as exc:
-                    _log.error("get_summary(%r) failed: %s", library_name, exc)
-                    return {"error": str(exc)}
-
-            result = []
-            for b in self.config.libraries:
+            libraries = (
+                [self._require_library(library_name)] if library_name else self.config.libraries
+            )
+            result: list[LibrarySummary] = []
+            for b in libraries:
+                summary: dict[str, Any]
                 try:
                     summary = await self._agent.call_tool("wally", "get_summary", args, b)
                 except AgentError as exc:
                     _log.error("get_summary(%r) failed: %s", b.name, exc)
                     summary = {"error": str(exc)}
-                result.append({"name": b.name, "summary": summary})
+                result.append(LibrarySummary(name=b.name, summary=summary))
             return result
 
         # Docstring assigned before registration — the decorator below reads
         # __doc__ immediately to build the tool description.
-        _get_summary_tool.__doc__ = f"""Compute aggregate statistics for photos matching a filter.
+        _get_summary_tool.__doc__ = """Compute aggregate statistics for photos matching a filter.
 
-            Returns count, per-field ranges (date, rating, width/height,
-            duration, GPS bounding box), categorical facets (media type, video
-            codec, tags), and boolean counts (has-audio). An empty ``filters``
-            summarizes the whole library. Scope it to a query using the filter,
-            optionally combined with ``full_text_filter`` — same semantics as
-            ``search_photos``.
-
-            Use ``list_search_fields`` to discover all available fields and
-            their expected filter formats.
+            An empty ``filters`` summarizes the whole library: use it when tags or
+            the date range must match the library's own spelling. Returns a list of
+            ``{"name", "summary"}``, one per library (one entry when ``library_name``
+            is given); a library that fails has ``{"error": ...}`` as its summary.
+            Each summary has ``mediaCount``, per-field ranges, facets (``mediaType``,
+            ``videoCodec``, ``tags``) and ``hasAudio`` counts, each only when matching
+            items have a value. ``tags`` counts are per hierarchy node, ancestors
+            included (``"Places"``, ``"Places|Europe"``, …). Reflects the index, not
+            the files on disk.
 
             Args:
-                library_name: Name of the library to query. When omitted,
-                    returns a summary for every registered library instead of one.
-                {_FILTER_SYNTAX_DOC}
-
-            Returns:
-                For a single library (``library_name`` given), the summary dict:
-                ``mediaCount`` — number of matching items.
-                Per-field range stats (``dateTaken``, ``rating``, ``width``,
-                ``height``, ``durationSeconds``, ``gps``), each present only if at
-                least one matching item has a value for that field. Ranges carry
-                ``{{"type": "date_range"|"int_range"|"float_range", "min", "max"}}``.
-                Categorical facets (``mediaType``, ``videoCodec``, ``tags``) —
-                ``{{"type": "string_facets"|"tag_facets", "counts": {{value: count}}}}``.
-                ``tags`` counts are per hierarchy node: keys are tag paths including
-                their ancestors (``"Places"``, ``"Places|Europe"``, …), and each item
-                counts once per node. Spellings that differ only by case are merged
-                under the most frequent one.
-                Boolean counts (``hasAudio``) —
-                ``{{"type": "bool_counts", "true": N, "false": M}}``.
-                Each stat is present only when the matching set has values for it —
-                e.g. a photo-only result carries no ``videoCodec``/``durationSeconds``.
-
-                When ``library_name`` is omitted, a list of
-                ``{{"name": <library>, "summary": <summary dict above>}}`` — one per
-                registered library. A library that is unindexed or unreachable yields
-                ``{{"error": "..."}}`` in place of its summary.
-
-            Note:
-                Results reflect the *index*, not the files on disk. Editing an XMP
-                sidecar does not reflect in the index until next re-index.
+                library_name: Library to query. Omitted: every library.
+                filters: Same syntax and fields as ``search_photos``.
+                full_text_filter: Same as ``search_photos``.
             """
         mcp.tool(name="get_summary", annotations=ToolAnnotations(read_only_hint=True))(
             _get_summary_tool
@@ -415,42 +283,23 @@ class McpServer:
             force_extract_exif: bool = False,
             generate_thumbnails: bool = True,
         ) -> dict[str, Any]:
-            """Index photos in a library
+            """Index the photos of a library, in the background.
 
-            Launches indexing as a background task and returns immediately.
-            Progress is shown in the gallery app; the summary is sent back
-            to the model context when indexing completes.
-
-            By default runs in incremental mode: only new photos are indexed;
-            already-indexed photos are skipped. Sidecar edits on unchanged
-            media are not picked up.
-            Use ``force_full_index=True`` to re-process all photos.
-            Photos deleted from disk since the last run are always detected
-            and removed from the index, in both incremental and full-index
-            modes.
-
-            Scans the library for photos, writes XMP sidecars with metadata
-            and content hashes, builds leaf manifests, and generates
-            thumbnail AVIF containers.
+            Incremental by default: only new media are indexed, and media deleted
+            from disk are removed. Sidecar edits on unchanged media need
+            ``force_full_index=True``. Returns at once; progress shows in the
+            gallery, and the summary is sent back when indexing completes.
 
             Args:
-                library_name: Name of the library to index (from list_libraries).
-                partition_scope: Partitions to index (e.g. ["2024/2024-07"]).
-                    Partitions are relative to the library root.
-                    Each entry indexes only its direct-child photos, not
-                    descendant subfolders.
-                    Defaults to None/empty, which indexes the entire library
-                    (walking every subfolder).
-                force_full_index: Re-process all photos even if already indexed.
-                    Defaults to False (incremental).
-                force_extract_exif: Re-read EXIF from every media file and regenerate its
-                    XMP sidecar.
-                    DESTRUCTIVE: regenerated sidecars lose any enrichment like
-                    dc:description and dc:subject written by other tools.
-                    Not needed for a normal refresh — use force_full_index.
-                    Defaults to False.
-                generate_thumbnails: Generate thumbnails.avif AVIF grids.
-                    Defaults to True.
+                library_name: Library to index.
+                partition_scope: Library-relative folders to index (e.g.
+                    ``["2024/2024-07"]``), each without its subfolders. Empty: the
+                    whole library.
+                force_full_index: Re-process every media file. Defaults to False.
+                force_extract_exif: Re-read EXIF and regenerate every XMP sidecar.
+                    DESTRUCTIVE: loses descriptions and tags written by other tools.
+                    Not needed for a normal refresh. Defaults to False.
+                generate_thumbnails: Build gallery thumbnails. Defaults to True.
             """
             library = self._require_library(library_name)
             base_args: dict[str, Any] = {
@@ -552,27 +401,16 @@ class McpServer:
         # Docstring assigned before registration — the decorator below reads
         # __doc__ immediately to build the tool description.
         _search_photos_tool.__doc__ = f"""\
-            Search photos index in a library matching structured predicates.
-
-            Use ``list_search_fields`` to discover available filter fields and
-            their expected formats before constructing a query.
-
-            Returns a session id only — nothing is displayed.
-            Pass the session id to ``browse_gallery`` to show results.
+            Search a library's photos and videos. Returns a ``session_id``,
+            ``totalCount`` and ``errors``/``errorDetails`` (read failures). Nothing is
+            shown until the ``session_id`` is passed to ``browse_gallery``.
 
             Args:
-                library_name: Name of the library to search.
-                {_FILTER_SYNTAX_DOC}
-                {_SORT_SYNTAX_DOC}
-
-            Returns:
-                ``session_id`` — opaque handle to the stored results; pass it
-                to ``browse_gallery``. The matches themselves are held server-side and
-                are not returned here. Pagination is handled by the gallery, not the
-                caller.
-                ``totalCount`` — total matches for the query.
-                ``errors`` — count of read failures.
-                ``errorDetails`` — per-failure error messages.
+                library_name: Library to search.
+                filters: {_FILTERS_ARG}
+                full_text_filter: {_FULL_TEXT_FILTER_ARG}
+                sort_by: {SORT_BY_DOC}
+                sort_order: {SORT_ORDER_DOC}
             """
         mcp.tool(name="search_photos", annotations=ToolAnnotations(read_only_hint=True))(
             _search_photos_tool
@@ -586,20 +424,15 @@ class McpServer:
             session_ids: JsonStrList,
             query_summary: str = "",
         ) -> dict[str, Any]:
-            """Display photos from one or more search results in the gallery viewer.
+            """Show the results of one or more ``search_photos`` calls in the gallery.
 
-            Call search_photos one or more times, then pass all returned
-            session_ids here.  Matches are merged and deduplicated by
-            content hash so the same photo never appears twice even when it
-            is returned by several queries.
+            Matches are merged, and a photo found by several searches appears once.
+            Returns ``totalCount`` after merging; the gallery opens in the host.
 
             Args:
-                session_ids: List of session_id values returned by
-                    search_photos.  Pass a single-element list when showing
-                    one query's results.
-                query_summary: Short human-readable description shown in the
-                    gallery header (e.g. "Nikon photos, July 2024").
-                    Leave empty to show a default title.
+                session_ids: Every ``session_id`` returned by ``search_photos``.
+                query_summary: Short title for the gallery header, in the user's
+                    words (e.g. "Nikon photos, July 2024").
             """
             unknown = self._sessions.unknown_session_ids(session_ids)
             if unknown:
@@ -645,25 +478,6 @@ class McpServer:
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
-
-    async def _get_fields_raw(self, library: LibraryConfig) -> dict[str, Any]:
-        """Return the full Wally list_search_fields response, fetching on first call.
-
-        The result is cached per library name for the lifetime of the server.
-        Returns ``{"fields": []}`` if the agent call fails.
-        """
-        if library.name not in self._library_fields:
-            try:
-                result = await self._agent.call_tool("wally", "list_search_fields", {}, library)
-                self._library_fields[library.name] = result or {}
-            except AgentError as exc:
-                _log.warning(
-                    "list_search_fields failed for %r: %s",
-                    library.name,
-                    exc,
-                )
-                return {"fields": []}
-        return self._library_fields[library.name]
 
     def _require_library(self, name: str) -> LibraryConfig:
         library = self.config.get_library(name)

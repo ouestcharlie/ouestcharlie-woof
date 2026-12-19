@@ -961,7 +961,7 @@ requires-dist = [
     { name = "av", specifier = ">=13" },
     { name = "blake3", specifier = ">=1.0.8" },
     { name = "duckdb", specifier = ">=1.3" },
-    { name = "lancedb", specifier = ">=0.33" },
+    { name = "lancedb", specifier = ">=0.41" },
     { name = "mcp", specifier = ">=2.0,<3.0.0" },
     { name = "ouestcharlie-imageproc", specifier = "~=3.0" },
     { name = "pillow", specifier = ">=11" },

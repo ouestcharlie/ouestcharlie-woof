@@ -197,33 +197,6 @@ class TestFullStack:
     """Reproduce the __main__.py startup sequence end-to-end."""
 
     @pytest.mark.asyncio
-    async def test_woof_server_triggers_wally_on_list_search_fields(
-        self, config: WoofConfig
-    ) -> None:
-        """list_search_fields called on WoofServer must start the Wally sidecar."""
-        agent = AgentClient()
-        try:
-            session_manager = GallerySessionManager()
-            server = McpServer(
-                config,
-                server_urls=_TEST_SERVER_URLS,
-                agent_client=agent,
-                session_manager=session_manager,
-                indexing_session_manager=IndexingSessionManager(),
-            )
-
-            tool = await server.mcp.get_tool("list_search_fields")
-            await tool.fn(library_name="integration-test")
-
-            wally_port, _token = agent.get_wally_connection("integration-test")
-            assert isinstance(wally_port, int), (
-                "Wally did not start: get_wally_connection() returned (None, None) after "
-                "list_search_fields was called"
-            )
-        finally:
-            await agent.shutdown()
-
-    @pytest.mark.asyncio
     async def test_woof_server_triggers_wally_on_get_summary(self, config: WoofConfig) -> None:
         """get_summary called on WoofServer must start the Wally sidecar."""
         agent = AgentClient()
@@ -280,7 +253,7 @@ class TestFullStack:
             )
 
             # Trigger Wally startup
-            tool = await server.mcp.get_tool("list_search_fields")
+            tool = await server.mcp.get_tool("get_summary")
             await tool.fn(library_name="integration-test")
 
             # The proxy now knows Wally's port: a thumbnail request should reach

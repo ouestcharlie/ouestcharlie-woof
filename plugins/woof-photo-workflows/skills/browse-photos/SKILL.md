@@ -5,77 +5,42 @@ description: Search a photo library and show the matching photos and videos in t
 
 # Showing photos in the gallery
 
-The person wants to *see* their photos. The answer is the gallery, not a list:
-a description of fifty file names is no substitute for fifty thumbnails they
-recognise in a second.
+Aim for three calls: library → `search_photos` → `browse_gallery`.
+Make no other call unless a step below asks for it. Always end with
+`browse_gallery`. Never list photos as text instead.
 
-Searching and displaying are separate operations. `search_photos` only
-prepares a result; nothing appears until `browse_gallery` is called with it.
-**Always end with `browse_gallery`.** Never stop at search results, and never
-list photos as text instead.
+1. **Library.** Pick the first call by how sure you are of the search terms:
+   - **Clear request** (dates, camera, lens, rating, photo or video): call
+     `list_libraries`.
+   - **Unsure of the terms** (a place, person, event or theme that must match
+     the library's own tags, possibly in another language): call
+     `get_summary` with no arguments. It returns each library's name with
+     its tag facets and date range, so one call both picks the library and
+     gives the exact tag spelling.
 
-Read-only: nothing here moves or rewrites a file. To sort, tag or caption, use
-`sort-enrich-photos-interactive-clusters` or `sort-enrich-photos-strava`.
+   If there is one library, use it. If there are several, use the one the
+   person named, or ask. If there are none, say a folder must be registered
+   first (`register_library` then `index_library`), and stop.
+2. **Search.** Call `search_photos`, using the fields its description lists
+   and the tags you saw in step 1. Make one call per distinct query, and send
+   them in parallel.
+3. **Show.** Call `browse_gallery` with every `session_id` you got, and a
+   short `query_summary` in the person's words, such as "Alps, July 2026".
+4. **Reply** in one line: what you searched and `totalCount`. Mention any
+   loosening you did. Don't describe the photos.
 
-## 1. Pick the library
+## Zero results
 
-`list_libraries`.
-
-- One library: use it.
-- Several: use the one the person named. If they didn't, ask which one; don't
-  guess.
-- None: say that a photos folder has to be registered first
-  (`register_library`, then `index_library`), and stop.
-
-## 2. Learn the fields before filtering
-
-`list_search_fields` for that library gives the field names and the format each
-filter expects. The filter syntax itself is in the `search_photos` description;
-follow it rather than guessing.
-
-Map the request onto **values the library actually uses**. `get_summary` with
-no filter returns the tag facets, cameras and date range: use the existing
-spelling (`Holiday`, not `Holidays`), and the hierarchy when tags have one —
-"Savoie" may be `Places|France|Savoie`, and searching an ancestor tag finds
-everything below it.
-
-Dates: when the exact range is known (an outing's start and end), give full
-timestamps on both bounds; otherwise year or month strings (`"2026-07"`).
-
-## 3. Size it when unsure
-
-When the mapping is a guess, `get_summary` with the same filters tells how many
-match before anything is shown.
-
-- **Nothing matches:** loosen — a wider date range, the ancestor tag, a
-  full-text search instead of a tag — and say what you changed. Don't open an
-  empty gallery. If still nothing, say so plainly.
-- **The whole library is empty** (no filter, zero items): it was probably never
-  indexed, or not since the folder was filled. Offer `index_library`; don't
-  start it unasked.
-- **A count question** ("how many photos from 2024?"): `mediaCount` is the
-  answer. Give it, then show them as below.
-
-## 4. Search
-
-`search_photos`, one call per distinct query. A request that joins different
-things ("the Nikon shots, and anything tagged Alps") can be a single `any`
-group or two calls: the gallery merges results and drops duplicates, so two
-calls are fine.
-
-## 5. Show
-
-`browse_gallery` with **every** `session_id` from step 4, and a short
-`query_summary` in the person's own words: "Alps, July 2026", not the filter
-expression.
-
-## 6. Reply
-
-One or two lines: what was searched, in plain words; how many matched; and any
-loosening from step 3. The gallery shows the photos — don't describe them.
+If `totalCount` is 0, retry once with a looser search. For example, widen the
+date range, move a tag word into `full_text_filter`, or drop one condition. If you
+haven't seen the tag facets yet, call `get_summary` first to check how the
+library spells its tags. Say what you changed. Don't open an empty gallery. If there
+are still no matches, say so. If the whole library returns nothing even with
+no filter, it is probably not indexed: offer `index_library`, but don't start
+it.
 
 ## Follow-ups
 
-"Only the ones with GPS", "add August", "now the videos": search again with the
-new filters and open a new gallery. Don't speak of the previous gallery as if
-it had changed.
+For requests such as "only the videos" or "add August", run a new search and
+open a new gallery. Keep the library you already chose and don't call
+`list_libraries` again.
