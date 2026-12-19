@@ -21,32 +21,13 @@ Make no other call unless a step below asks for it. Always end with
    If there is one library, use it. If there are several, use the one the
    person named, or ask. If there are none, say a folder must be registered
    first (`register_library` then `index_library`), and stop.
-2. **Search.** Call `search_photos`. Use the fields below and the tags you
-   saw in step 1. Don't call `list_search_fields`. Make one call per distinct
-   query, and send them in parallel.
+2. **Search.** Call `search_photos`, using the fields its description lists
+   and the tags you saw in step 1. Make one call per distinct query, and send
+   them in parallel.
 3. **Show.** Call `browse_gallery` with every `session_id` you got, and a
    short `query_summary` in the person's words, such as "Alps, July 2026".
 4. **Reply** in one line: what you searched and `totalCount`. Mention any
    loosening you did. Don't describe the photos.
-
-## Fields
-
-| Need | Filter |
-|---|---|
-| Date | `{"dateTaken": {"min": "2024-07", "max": "2024-08"}}`. Use a year, month, day or full timestamp. |
-| Tag, place, person, trip | `{"tags": ["Alps"]}`. Matching ignores case, a bare name matches at any depth, and the list is ANDed. |
-| Camera | `make`, `model` (substring match) |
-| Lens | `lensModel` (substring match) |
-| Rating | `{"rating": {"min": 4}}` |
-| Photos or videos | `{"mediaType": "video"}` or `"photo"` |
-| Folder | `directory` (substring match) |
-| Resolution, length | `width`, `height`, `durationSeconds` as `{min, max}` ranges |
-| Exposure | `isoSpeed`, `aperture`, `focalLength`, `focalLength35mm`, `exposureTime` as ranges |
-| Caption words | `full_text_filter: {"query": "canyon", "columns": ["description"]}` |
-
-Combine fields with `{"all": [...]}` or `{"any": [...]}`. Call
-`list_search_fields` only when you need the GPS box format or a field that is
-not in this table.
 
 ## Zero results
 

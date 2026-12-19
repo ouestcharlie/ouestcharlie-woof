@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastmcp import Client, Context
 from fastmcp.exceptions import ValidationError as FastMCPValidationError
+from wally.tool_docs import FILTERS_DOC, FULL_TEXT_FILTER_DOC, SORT_BY_DOC, SORT_ORDER_DOC
 
 from woof.agent_client import AgentClient, AgentError
 from woof.config import LibraryConfig, WoofConfig
@@ -193,131 +194,59 @@ async def test_list_libraries(server: McpServer) -> None:
 
 
 # ---------------------------------------------------------------------------
-# list_search_fields
+# Tool descriptions
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_list_search_fields_returns_fields(server: McpServer) -> None:
-    mock_fields = [
-        {
-            "name": "dateTaken",
-            "type": "DATE_RANGE",
-            "filterFormat": "...",
+async def _tool_specs(server: McpServer) -> dict[str, dict[str, Any]]:
+    """name → {"description", "inputSchema"} as sent in tools/list."""
+    specs = {}
+    for tool in await server.mcp.list_tools():
+        mcp_tool = tool.to_mcp_tool()
+        specs[mcp_tool.name] = {
+            "description": mcp_tool.description,
+            "inputSchema": mcp_tool.input_schema,
         }
-    ]
-    mock = AsyncMock(return_value={"fields": mock_fields})
-    with patch.object(server._agent, "call_tool", new=mock):
-        tool_fn = await _get_tool(server, "list_search_fields")
-        result = await tool_fn()
-    assert result == {"name": "testlib", "fields": mock_fields}
-    mock.assert_called_once_with("wally", "list_search_fields", {}, server.config.libraries[0])
+    return specs
 
 
 @pytest.mark.asyncio
-async def test_list_search_fields_explicit_backend(server: McpServer) -> None:
-    mock_fields = [{"name": "rating", "type": "INT_RANGE"}]
-    mock = AsyncMock(return_value={"fields": mock_fields})
-    with patch.object(server._agent, "call_tool", new=mock):
-        tool_fn = await _get_tool(server, "list_search_fields")
-        result = await tool_fn(library_name="testlib")
-    assert result == {"name": "testlib", "fields": mock_fields}
+async def test_list_search_fields_tool_is_gone(server: McpServer) -> None:
+    specs = await _tool_specs(server)
+    assert "list_search_fields" not in specs
+    assert "list_search_fields" not in json.dumps(specs)
 
 
 @pytest.mark.asyncio
-async def test_list_search_fields_unknown_library_raises(server: McpServer) -> None:
-    tool_fn = await _get_tool(server, "list_search_fields")
-    with pytest.raises(ValueError, match="not found"):
-        await tool_fn(library_name="ghost")
+async def test_search_photos_arguments_use_wally_docs(server: McpServer) -> None:
+    """The filter and sort docs come from Wally, so the two layers cannot drift apart."""
+    props = (await _tool_specs(server))["search_photos"]["inputSchema"]["properties"]
+    assert props["filters"]["description"] == FILTERS_DOC
+    assert props["full_text_filter"]["description"] == FULL_TEXT_FILTER_DOC
+    assert props["sort_by"]["description"] == SORT_BY_DOC
+    assert props["sort_order"]["description"] == SORT_ORDER_DOC
 
 
 @pytest.mark.asyncio
-async def test_list_search_fields_no_libraries_returns_empty(tmp_path: Path) -> None:
-    config = WoofConfig(libraries=[], config_dir=tmp_path / ".woof")
-    server = _make_server(config)
-    tool_fn = await _get_tool(server, "list_search_fields")
-    result = await tool_fn()
-    assert result == {}
+async def test_get_summary_refers_to_search_photos_for_filters(server: McpServer) -> None:
+    props = (await _tool_specs(server))["get_summary"]["inputSchema"]["properties"]
+    assert "search_photos" in props["filters"]["description"]
 
 
 @pytest.mark.asyncio
-async def test_list_search_fields_wally_error_returns_empty_fields(
-    server: McpServer,
-) -> None:
-    mock = AsyncMock(side_effect=AgentError("wally down"))
-    with patch.object(server._agent, "call_tool", new=mock):
-        tool_fn = await _get_tool(server, "list_search_fields")
-        result = await tool_fn()
-    assert result == {"name": "testlib", "fields": []}
+async def test_result_info_is_in_descriptions(server: McpServer) -> None:
+    """FastMCP drops a docstring's Returns section: result info must be in the text."""
+    specs = await _tool_specs(server)
+    assert "session_id" in specs["search_photos"]["description"]
+    assert "library_name" in specs["list_libraries"]["description"]
+    assert "totalCount" in specs["browse_gallery"]["description"]
 
 
 @pytest.mark.asyncio
-async def test_list_search_fields_propagates_full_text_search(server: McpServer) -> None:
-    """full_text_search block from Wally must be passed through to the caller."""
-    fts_block = {
-        "description": "Search text fields with a single query string.",
-        "fields": [{"name": "description", "column": "description", "label": "Description"}],
-    }
-    mock = AsyncMock(
-        return_value={
-            "fields": [{"name": "rating", "type": "INT_RANGE"}],
-            "full_text_search": fts_block,
-        }
-    )
-    with patch.object(server._agent, "call_tool", new=mock):
-        tool_fn = await _get_tool(server, "list_search_fields")
-        result = await tool_fn()
-    assert result["full_text_search"] == fts_block
-
-
-# ---------------------------------------------------------------------------
-# _get_fields_raw (lazy cache)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_get_fields_raw_fetches_on_first_call(server: McpServer) -> None:
-    fields = [{"name": "rating", "type": "INT_RANGE"}]
-    mock = AsyncMock(return_value={"fields": fields})
-    with patch.object(server._agent, "call_tool", new=mock):
-        result = await server._get_fields_raw(server.config.libraries[0])
-    assert result == {"fields": fields}
-    mock.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_get_fields_raw_reuses_cache_on_second_call(server: McpServer) -> None:
-    fields = [{"name": "rating", "type": "INT_RANGE"}]
-    mock = AsyncMock(return_value={"fields": fields})
-    with patch.object(server._agent, "call_tool", new=mock):
-        await server._get_fields_raw(server.config.libraries[0])
-        result = await server._get_fields_raw(server.config.libraries[0])
-    assert result == {"fields": fields}
-    assert mock.call_count == 1  # only fetched once
-
-
-@pytest.mark.asyncio
-async def test_get_fields_raw_error_returns_empty_and_is_not_cached(
-    server: McpServer,
-) -> None:
-    mock = AsyncMock(side_effect=AgentError("wally down"))
-    with patch.object(server._agent, "call_tool", new=mock):
-        result = await server._get_fields_raw(server.config.libraries[0])
-    assert result == {"fields": []}
-    assert "testlib" not in server._library_fields  # error must not be cached
-
-
-@pytest.mark.asyncio
-async def test_get_fields_raw_retries_after_error(server: McpServer) -> None:
-    library = server.config.libraries[0]
-    fields = [{"name": "dateTaken", "type": "DATE_RANGE"}]
-    mock = AsyncMock(side_effect=[AgentError("down"), {"fields": fields}])
-    with patch.object(server._agent, "call_tool", new=mock):
-        first = await server._get_fields_raw(library)
-        second = await server._get_fields_raw(library)
-    assert first == {"fields": []}
-    assert second == {"fields": fields}
-    assert mock.call_count == 2
+async def test_tool_list_stays_small(server: McpServer) -> None:
+    """The tool list is sent with every request: keep it lean."""
+    size = len(json.dumps(await _tool_specs(server), ensure_ascii=False))
+    assert size < 8000, size
 
 
 # ---------------------------------------------------------------------------

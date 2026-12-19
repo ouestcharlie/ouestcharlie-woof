@@ -71,7 +71,7 @@ Woof is an **early preview**. It works well today for browsing and searching a l
 | Feature | Notes |
 |---|---|
 | Compatible with Claude Desktop, Goose, VS Code| Any desktop application with MCP App support|
-| Available on Macos, Windows, Linux| Python packages are built and released in Pypi |
+| Available on MacOs, Windows, Linux| Python packages are built and released in Pypi |
 | Local filesystem indexing | Files must be locally synced |
 | Photos (JPEG, PNG, TIFF, WebP, GIF, BMP, JPEG XL, HEIC, AVIF, RAW) | See [supported formats](#supported-photo-formats) here below |
 | Video support (MOV, MP4) ||
@@ -79,7 +79,7 @@ Woof is an **early preview**. It works well today for browsing and searching a l
 | Image thumbnails and previews | Optimized for display |
 | Search description, tags, rating, date, partition | full text search on description |
 | Hierarchical tags (`Places\|Europe\|France`), shared with darktable and Lightroom | search a whole branch or a tag at any level; darktable's own tags are left out |
-| Search photo features (date, dimensions, GPS bounding box) |  |
+| Search photo features (date, dimensions, aspect ratio, GPS bounding box) | portrait, landscape or panorama, with the camera's rotation taken into account |
 | Search video features (duration, dimensions, GPS bounding box) |  |
 | Search camera features (make, model, aperture, lens) | | 
 | Sort ascending or descending on any field |  |
