@@ -130,7 +130,7 @@ export const DETAILS_MIN_WIDTH = 240;
 export const DETAILS_MAX_WIDTH = 560;
 
 // Width of the drag/resize separator between the photo area and the panel.
-export const DETAILS_SEPARATOR_WIDTH = 9;
+export const DETAILS_SEPARATOR_WIDTH = 6;
 
 /**
  * Clamp a details panel width to [DETAILS_MIN_WIDTH, min(DETAILS_MAX_WIDTH,

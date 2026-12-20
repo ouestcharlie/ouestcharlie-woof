@@ -136,8 +136,8 @@ describe('PreviewPanel — stage', () => {
       },
     });
     const photoArea = container.querySelector('.photo-area');
-    // Default docked width 340 + 9px separator = 1000 - 349 = 651.
-    expect(photoArea.style.width).toBe('651px');
+    // Default docked width 340 + 6px separator = 1000 - 346 = 654.
+    expect(photoArea.style.width).toBe('654px');
     expect(photoArea.style.height).toBe('400px');
     expect(container.querySelector('.stage').style.height).toBe('400px');
   });

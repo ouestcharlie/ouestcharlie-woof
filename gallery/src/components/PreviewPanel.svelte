@@ -759,18 +759,47 @@
     border-radius: 4px;
   }
 
-  /* Resize separator between the photo area and the docked panel. */
+  /* Resize separator between the photo area and the docked panel: a narrow
+     clear gutter (width = DETAILS_SEPARATOR_WIDTH in lib/layout.js) with a
+     small grip. The ::before hit area reaches 4px over each neighbour, so the
+     handle stays easy to grab although it looks thin. */
   .separator {
+    position: relative;
+    z-index: 1;
     flex: none;
-    width: 9px;
+    width: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     cursor: col-resize;
-    background: var(--color-border-secondary);
     touch-action: none;
+  }
+
+  .separator::before {
+    content: '';
+    position: absolute;
+    inset: 0 -4px;
+  }
+
+  .separator::after {
+    content: '';
+    width: 2px;
+    height: 32px;
+    border-radius: 999px;
+    background: var(--color-border-secondary);
+    transition: background-color 0.15s;
+  }
+
+  .separator:hover::after,
+  .separator:active::after,
+  .separator:focus-visible::after {
+    background: var(--color-text-secondary, currentColor);
   }
 
   .separator:focus-visible {
     outline: 2px solid var(--color-ring-primary);
     outline-offset: -2px;
+    border-radius: 4px;
   }
 
   /* Docked details panel (>= 600px). Same height as the stage; width does
