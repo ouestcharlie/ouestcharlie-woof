@@ -99,6 +99,31 @@ describe('PreviewPanel — loading placeholder / swap', () => {
   });
 });
 
+describe('PreviewPanel — stage', () => {
+  it('keeps the stage height whatever the item, and fits the item box in it', () => {
+    const panorama = { ...MATCH, width: 6000, height: 2000 };
+    const { container } = render(PreviewPanel, {
+      props: { ...makeProps([panorama]), stageWidth: 600, stageHeight: 400 },
+    });
+    expect(container.querySelector('.viewer').style.height).toBe('400px');
+    // 3:1 panorama: full width, centered in the stage.
+    const box = container.querySelector('.preview-container');
+    expect(box.style.width).toBe('600px');
+    expect(box.style.height).toBe('200px');
+  });
+
+  it('sizes a rotated phone portrait from its displayed aspect ratio', () => {
+    // Stored landscape with EXIF orientation 6: displayed as a 3:4 portrait.
+    const rotated = { ...MATCH, orientation: 6 };
+    const { container } = render(PreviewPanel, {
+      props: { ...makeProps([rotated]), stageWidth: 600, stageHeight: 400 },
+    });
+    const box = container.querySelector('.preview-container');
+    expect(box.style.height).toBe('400px');
+    expect(box.style.width).toBe('300px');
+  });
+});
+
 describe('PreviewPanel — footer pager', () => {
   it('has no overlay arrows on the image', () => {
     const { container } = render(PreviewPanel, makeProps([MATCH, MATCH2], 0));

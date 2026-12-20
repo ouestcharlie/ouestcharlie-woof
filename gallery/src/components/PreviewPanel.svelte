@@ -17,6 +17,7 @@
     groupTagPaths,
   } from '../lib/format.js';
   import { itemOffset } from '../lib/pagination.js';
+  import { fitBox, displayedAspectRatio } from '../lib/layout.js';
   import Pager from './Pager.svelte';
 
   /**
@@ -27,8 +28,8 @@
    *   previewUrl: (match: any) => string | null,
    *   videoUrl?: (match: any) => string | null,
    *   active?: boolean,
-   *   isFullscreen?: boolean,
-   *   inlineMaxHeight?: number,
+   *   stageWidth?: number,
+   *   stageHeight?: number,
    *   serverPage?: number,
    *   pageMap?: Array<{pageSize: number, pageCount: number, totalCount: number}> | null,
    *   onFetchServerPage?: ((page: number) => Promise<boolean | void>) | null,
@@ -42,8 +43,8 @@
     previewUrl,
     videoUrl = () => null,
     active = true,
-    isFullscreen = false,
-    inlineMaxHeight = 520,
+    stageWidth = 0,
+    stageHeight = 0,
     serverPage = 0,
     pageMap = null,
     onFetchServerPage = null,
@@ -78,12 +79,11 @@
     spinnerTimer = setTimeout(() => { if (!previewLoaded) showSpinner = true; }, 300);
   });
 
-  // aspect-ratio driven by the item's natural dimensions.
-  // CSS max-width/max-height on .preview-container handle clamping to the viewer bounds,
-  // so no JS measurement is needed and the layout reflows automatically on any size change.
-  let aspectRatio = $derived(
-    match?.width && match?.height ? match.width / match.height : 1
-  );
+  // The stage (viewer) has an explicit px size from App, whatever the item:
+  // the footer pager does not move when stepping between items of different
+  // shapes. The item box is the largest of its aspect ratio that fits.
+  let aspectRatio = $derived(displayedAspectRatio(match) ?? 1);
+  let box = $derived(fitBox(stageWidth, stageHeight, aspectRatio));
 
   // Stepping crosses server pages: past the last item of a loaded page, Next
   // fetches the following page; before its first item, Previous fetches the
@@ -162,9 +162,9 @@
 </script>
 
 <div class="panel">
-  <div class="viewer">
+  <div class="viewer" style="height: {stageHeight}px">
     {#if match}
-    <div class="preview-container" class:fullscreen={isFullscreen} style="aspect-ratio: {aspectRatio}; --inline-max: {inlineMaxHeight}px;">
+    <div class="preview-container" style="width: {box.width}px; height: {box.height}px">
       {#if isVideo}
         <!--
           Video: <video> with the cover-frame JPEG as poster so the panel shows
@@ -376,10 +376,13 @@
     flex-direction: column;
   }
 
+  /* Explicit px height (inline style, from App): the height chain is
+     indefinite in the MCP iframe, and a height taken from the item would move
+     the footer pager at every step. No dvh: it would feed back into the
+     reported inline height. */
   .viewer {
     display: flex;
-    flex: 1;
-    min-height: 0;
+    flex: none;
     overflow: hidden;
     align-items: center;
     justify-content: center;
@@ -391,24 +394,8 @@
     border-radius: var(--border-radius-xs, 4px);
     flex-shrink: 0;
     background: var(--color-background-secondary);
-    /* Width-driven sizing is load-bearing: the top-down height:100% chain is
-       indefinite in the MCP iframe, so width:100% + aspect-ratio is what gives
-       the container (and the whole panel) a non-zero height, bottom-up. The
-       height therefore needs a max cap so a tall portrait does not overflow. */
-    width: 100%;
-    max-width: 100%;
-    /* Inline (chat-flow): a FIXED px cap (--inline-max, from App: the height of
-       the grid rows, i.e. the iframe height minus toolbar and footer). dvh here
-       would track the auto-resizing iframe and feed back into an infinite reflow,
-       so the cap must be decoupled from the iframe height. */
-    max-height: var(--inline-max, 520px);
-  }
-
-  /* Fullscreen: the iframe viewport is the fixed screen, so dvh is stable and
-     lets the image use the full height, minus toolbar, footer (64 px each) and
-     the safe-area insets set on the app root. */
-  .preview-container.fullscreen {
-    max-height: calc(100dvh - 128px - var(--safe-top, 0px) - var(--safe-bottom, 0px));
+    /* Width and height: inline style, the largest box of the item's aspect
+       ratio that fits the stage (fitBox). */
   }
 
   .preview-img {

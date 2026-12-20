@@ -22,6 +22,7 @@
    *   onPageSelect: (index: number) => void,
    *   width?: number,
    *   fullscreenHeight?: number | null,
+   *   stageHeight?: number,
    *   error?: string | null,
    * }}
    */
@@ -40,6 +41,7 @@
     // Height left for the grid rows in full screen; null in the chat card,
     // where the tile size follows the width only.
     fullscreenHeight = null,
+    stageHeight = 0,
     error = null,
   } = $props();
 
@@ -63,9 +65,13 @@
   );
   let displayPageSize = $derived(columns * ROWS);
   // Explicit px height of the ROWS rows, so a partial last page keeps the
-  // same height and the footer does not move.
+  // same height and the footer does not move. When Preview has grown the
+  // stage for a portrait item, the rows area keeps that height too (spare
+  // space below the rows), so the footer stays where it is in Preview.
   let rowsHeight = $derived(
-    width > 0 ? Math.floor(ROWS * tileSize(width, columns) + (ROWS - 1) * GAP) : 0,
+    width > 0
+      ? Math.max(Math.floor(ROWS * tileSize(width, columns) + (ROWS - 1) * GAP), Math.floor(stageHeight))
+      : 0,
   );
 
   // Local page within the current server page (derived from selectedIndex).

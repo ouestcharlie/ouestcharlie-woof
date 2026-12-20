@@ -378,6 +378,49 @@ describe('App — inline height and safe area', () => {
     );
   });
 
+  it('grows the height for a portrait in Preview and never shrinks it back', async () => {
+    const landscape = { width: 3000, height: 1000 };
+    const portrait = { width: 1000, height: 1250 };
+    const matches = [
+      { ...makeMatch(0), ...landscape },
+      { ...makeMatch(1), ...portrait },
+      { ...makeMatch(2), ...landscape },
+    ];
+    const session = makeSession({ matches });
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(session) });
+    const none = { top: 0, bottom: 0 };
+    const grown = inlineGalleryHeight(JSDOM_WIDTH, none, 1250 / 1000);
+    expect(grown).toBeGreaterThan(inlineGalleryHeight(JSDOM_WIDTH, none));
+
+    const { getByLabelText, container } = render(App);
+    await waitFor(() => expect(getByLabelText('Preview')).toBeEnabled());
+    // The panorama first item fits the grid height: no growth.
+    await fireEvent.click(getByLabelText('Preview'));
+    await waitFor(() =>
+      expect(lastMcp().sendSizeChanged).toHaveBeenLastCalledWith({
+        height: inlineGalleryHeight(JSDOM_WIDTH, none),
+      }),
+    );
+
+    await fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await waitFor(() =>
+      expect(lastMcp().sendSizeChanged).toHaveBeenLastCalledWith({ height: grown }),
+    );
+    const calls = lastMcp().sendSizeChanged.mock.calls.length;
+
+    // Back to a panorama, then to the grid: the height stays.
+    await fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await fireEvent.click(getByLabelText('Grid'));
+    expect(lastMcp().sendSizeChanged.mock.calls.length).toBe(calls);
+
+    // Preview stage and grid rows share the grown stage height.
+    const stage = grown - 64 - 64;
+    const viewer = container.querySelector('.viewer');
+    const rows = container.querySelector('.rows');
+    expect(Math.abs(parseFloat(viewer.style.height) - stage)).toBeLessThanOrEqual(1);
+    expect(Math.abs(parseFloat(rows.style.minHeight) - stage)).toBeLessThanOrEqual(1);
+  });
+
   it('notifies the host only when the height changes', async () => {
     const session = makeSession({ matches: makeMatches(40) });
     global.fetch = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(session) });

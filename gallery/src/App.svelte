@@ -1,5 +1,5 @@
 <script>
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, untrack } from 'svelte';
   import MediaGrid from './components/MediaGrid.svelte';
   import PreviewPanel from './components/PreviewPanel.svelte';
   import IndexingProgress from './components/IndexingProgress.svelte';
@@ -20,7 +20,8 @@
     TOOLBAR_HEIGHT,
     FOOTER_HEIGHT,
     inlineGalleryHeight,
-    inlineGridHeight,
+    inlineStageHeight,
+    displayedAspectRatio,
   } from './lib/layout.js';
 
   let sessionId = $state(null);
@@ -64,13 +65,33 @@
   // body { height: 100%; overflow: hidden } prevents the SDK's autoResize (ResizeObserver on body)
   // from ever firing. Manually notify the host of the inline height.
   //
-  // The inline height depends on the width only (toolbar + 3 rows of
-  // width-derived tiles + footer + vertical insets): the host sets the width,
-  // so there is no feedback loop. It is never derived from the iframe height.
-  let inlineHeight = $derived(inlineGalleryHeight(gridWidth, safeArea));
-  // Preview's usable height in the chat card: the same as the grid rows, so
-  // switching views does not change the card height.
-  let inlinePreviewMax = $derived(Math.floor(inlineGridHeight(gridWidth)));
+  // Tallest item shown in Preview so far, as height / width (0: none yet).
+  // It only rises, and resets with each new search result: the stage grows to
+  // fit a portrait item and never shrinks back, so the footer pager stays
+  // under the pointer while stepping through items of mixed shapes.
+  let tallestRatio = $state(0);
+  $effect(() => {
+    if (view !== 'preview' || selectedIndex === null) return;
+    const ratio = displayedAspectRatio(matches[selectedIndex]);
+    if (!ratio) return;
+    const r = 1 / ratio;
+    if (r > untrack(() => tallestRatio)) tallestRatio = r;
+  });
+
+  // Stage: the area between toolbar and footer, the same in Grid and Preview.
+  // Full screen: what the fixed viewport leaves. Chat card: the grid rows,
+  // grown for the tallest item shown in Preview.
+  let stageHeight = $derived(
+    isFullscreen ? fullscreenGridHeight : inlineStageHeight(gridWidth, tallestRatio),
+  );
+
+  // body { height: 100%; overflow: hidden } prevents the SDK's autoResize (ResizeObserver on body)
+  // from ever firing. Manually notify the host of the inline height.
+  //
+  // The inline height depends on the width and on the tallest item shown
+  // (toolbar + stage + footer + vertical insets), never on the iframe height:
+  // the host sets the width, so there is no feedback loop.
+  let inlineHeight = $derived(inlineGalleryHeight(gridWidth, safeArea, tallestRatio));
 
   let reportedHeight = null;
   $effect(() => {
@@ -97,6 +118,7 @@
     error = null;
     loading = false;
     view = 'grid';
+    tallestRatio = 0;
     selectedIndex = matches.length > 0 ? 0 : null;
   }
 
@@ -284,6 +306,7 @@
         {pageMap}
         width={gridWidth}
         fullscreenHeight={fullscreenGridHeight}
+        {stageHeight}
         {error}
         onFetchServerPage={fetchServerPage}
         onSelect={(i) => { selectedIndex = i; view = 'preview'; }}
@@ -297,8 +320,8 @@
           {matches}
           {selectedIndex}
           active={view === 'preview'}
-          {isFullscreen}
-          inlineMaxHeight={inlinePreviewMax}
+          stageWidth={gridWidth}
+          {stageHeight}
           {serverPage}
           {pageMap}
           {error}
