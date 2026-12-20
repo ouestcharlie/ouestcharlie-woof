@@ -16,47 +16,77 @@
   import { applyLocale } from './lib/locale.js';
   import { notifyHostHeight } from './lib/hostSize.js';
   import { initMcpSession } from './lib/mcpSession.svelte.js';
-  import { itemCountLabel } from './lib/format.js';
+  import {
+    TOOLBAR_HEIGHT,
+    FOOTER_HEIGHT,
+    inlineGalleryHeight,
+    inlineGridHeight,
+  } from './lib/layout.js';
 
   let sessionId = $state(null);
   let matches = $state([]);
   let querySummary = $state('');
   let serverPage = $state(0);
   let pageMap = $state(null);
-  let status = $state('');
+  // Last load error, shown in the footer in place of the pager until the next
+  // successful load.
+  let error = $state(null);
 
-  let grandTotalCount = $derived(pageMap ? pageMap.reduce((s, e) => s + e.totalCount, 0) : 0);
   let loading = $state(true);
   let serverPageLoading = $state(false);
   let selectedIndex = $state(null);
   let mcpApp = $state(null);
   let mcpReady = $state(false); // true once app.connect() resolves
   let isFullscreen = $state(false);
-  let canFullscreen = $state(false);
   let view = $state('grid'); // 'grid' | 'preview'
   let mode = $state('gallery'); // 'gallery' | 'indexing'
   let modeKnown = $state(false); // false until first ontoolresult or URL param processed
   let indexingSessionId = $state(null);
 
+  // Host safe-area insets, applied as padding on the root: toolbar, grid and
+  // footer all sit inside them.
+  let safeArea = $state({ top: 0, right: 0, bottom: 0, left: 0 });
+  let appWidth = $state(0); // .app clientWidth, padding included
+  let viewportHeight = $state(0);
+
+  // The grid spans the whole width inside the left/right insets.
+  let gridWidth = $derived(Math.max(0, appWidth - safeArea.left - safeArea.right));
+
+  // Full screen: tiles are sized from the height left for the grid. Laid out
+  // by the container's size, not the display mode alone: in full screen the
+  // iframe viewport is fixed by the host, so its height is stable.
+  let fullscreenGridHeight = $derived(
+    isFullscreen
+      ? viewportHeight - safeArea.top - safeArea.bottom - TOOLBAR_HEIGHT - FOOTER_HEIGHT
+      : null,
+  );
+
   // body { height: 100%; overflow: hidden } prevents the SDK's autoResize (ResizeObserver on body)
-  // from ever firing. Manually notify the host whenever the displayed content changes.
+  // from ever firing. Manually notify the host of the inline height.
   //
-  // Inline gallery height is sized to show 3 thumbnail rows without clipping:
-  //   grid 3 rows (matches MediaGrid GRID_MIN_HEIGHT) + grid nav bars + header + status.
-  const GRID_ROWS_HEIGHT = 3 * 160 + 2 * 4 + 32; // 520 — 3 tiles + gaps + 1rem padding each side
-  const HEADER_STATUS = 76;                       // header bar + status bar
-  const GRID_NAV = 68;                            // nav-top + nav-bottom bars
-  const INLINE_GALLERY_HEIGHT = GRID_ROWS_HEIGHT + GRID_NAV + HEADER_STATUS; // 664
-  // Preview has no nav bars, so its usable height is the iframe minus header+status.
-  const INLINE_PREVIEW_MAX = INLINE_GALLERY_HEIGHT - HEADER_STATUS; // 588
-  const INLINE_HEIGHTS = { gallery: INLINE_GALLERY_HEIGHT };
+  // The inline height depends on the width only (toolbar + 3 rows of
+  // width-derived tiles + footer + vertical insets): the host sets the width,
+  // so there is no feedback loop. It is never derived from the iframe height.
+  let inlineHeight = $derived(inlineGalleryHeight(gridWidth, safeArea));
+  // Preview's usable height in the chat card: the same as the grid rows, so
+  // switching views does not change the card height.
+  let inlinePreviewMax = $derived(Math.floor(inlineGridHeight(gridWidth)));
+
+  let reportedHeight = null;
   $effect(() => {
-    if (!modeKnown || !mcpApp || !mcpReady || isFullscreen) return;
+    if (isFullscreen) {
+      // Report again when returning to the chat card.
+      reportedHeight = null;
+      return;
+    }
+    if (!modeKnown || !mcpApp || !mcpReady) return;
     // Indexing reports its own measured height (IndexingProgress.notifyHostMeasured) —
     // a fixed value here raced it and could clamp the iframe below the real content
     // height (e.g. clipping the Stop button / summary on Windows).
     if (mode === 'indexing') return;
-    notifyHostHeight(mcpApp, INLINE_HEIGHTS[mode] ?? 400);
+    if (gridWidth <= 0 || inlineHeight === reportedHeight) return;
+    reportedHeight = inlineHeight;
+    notifyHostHeight(mcpApp, inlineHeight);
   });
 
   function applySession(session, sid, page) {
@@ -64,36 +94,44 @@
     matches = session.matches ?? [];
     pageMap = session.pageMap;
     serverPage = page;
-    const total = (session.pageMap ?? []).reduce((s, e) => s + e.totalCount, 0);
-    status = itemCountLabel(total);
+    error = null;
     loading = false;
     view = 'grid';
     selectedIndex = matches.length > 0 ? 0 : null;
   }
 
   // Load a gallery session by its session id and apply it, mapping failures to the
-  // status bar. Shared by the direct-URL path and the MCP tool-result path.
+  // footer. Shared by the direct-URL path and the MCP tool-result path.
   // On failure the grid stays in its loading (skeleton) state — pageMap is
   // still null, so rendering the populated grid would crash — while the error
-  // surfaces in the status bar.
+  // shows in the footer.
   async function loadGallery(sid, onError) {
     try {
       const data = await fetchResults(sid);
       applySession(data, sid, 0);
     } catch (err) {
-      if (!matches.length) status = onError(err);
+      if (!matches.length) error = onError(err);
     }
   }
 
+  // Load another server page. Resolves to true on success, false on failure
+  // (the error then shows in the footer and the selection stays put).
   async function fetchServerPage(page) {
-    if (!sessionId) return;
+    if (!sessionId) return false;
     serverPageLoading = true;
     try {
       const data = await fetchResultsPage(sessionId, page);
       matches = data.matches ?? [];
       serverPage = page;
+      // Keep the selection inside the new page until the caller picks an item.
+      if (selectedIndex !== null) {
+        selectedIndex = matches.length ? Math.min(selectedIndex, matches.length - 1) : null;
+      }
+      error = null;
+      return true;
     } catch (err) {
-      status = m.status_error_loading_page({ message: err.message });
+      error = m.status_error_loading_page({ message: err.message });
+      return false;
     } finally {
       serverPageLoading = false;
     }
@@ -136,10 +174,10 @@
     initMcpSession({
       onApp: (app) => { mcpApp = app; },
       onReady: () => { mcpReady = true; },
-      onDisplayMode: ({ canFullscreen: cf, isFullscreen: fs }) => {
-        if (cf !== undefined) canFullscreen = cf;
+      onDisplayMode: ({ isFullscreen: fs }) => {
         if (fs !== undefined) isFullscreen = fs;
       },
+      onSafeArea: (insets) => { safeArea = insets; },
       onIndexing: ({ sessionId }) => {
         indexingSessionId = sessionId;
         mode = 'indexing';
@@ -168,19 +206,27 @@
     return { url, col, row, cols: AVIF_GRID_COLS };
   }
 
+  // Woof draws no full-screen button (the host has its own trigger), but
+  // Escape still leaves full screen.
   function onKeydown(e) {
-    if (e.key === 'Escape' && isFullscreen) toggleFullscreen();
+    if (e.key === 'Escape' && isFullscreen) exitFullscreen();
   }
 
-  async function toggleFullscreen() {
+  async function exitFullscreen() {
     if (!mcpApp) return;
-    const targetMode = isFullscreen ? 'inline' : 'fullscreen';
-    await mcpApp.requestDisplayMode({ mode: targetMode });
+    await mcpApp.requestDisplayMode({ mode: 'inline' });
   }
 
 </script>
 
-<div class="app">
+<svelte:window bind:innerHeight={viewportHeight} />
+
+<div
+  class="app"
+  class:gallery={modeKnown && mode === 'gallery'}
+  bind:clientWidth={appWidth}
+  style="--safe-top: {safeArea.top}px; --safe-right: {safeArea.right}px; --safe-bottom: {safeArea.bottom}px; --safe-left: {safeArea.left}px;"
+>
   {#if !modeKnown}
     <!-- waiting for first tool result — render nothing to avoid gallery skeleton flash -->
   {:else if mode === 'indexing'}
@@ -190,45 +236,41 @@
       {mcpReady}
     />
   {:else}
-    <header>
+    <header class="toolbar">
       <h1>{querySummary || 'OuEstCharlie'}</h1>
-      <div class="header-actions">
-        {#if view === 'preview' || selectedIndex !== null}
-          <button
-            class="view-btn"
-            onclick={() => { view = view === 'grid' ? 'preview' : 'grid'; }}
-            title={view === 'grid' ? m.nav_show_preview() : m.nav_back_to_grid()}
-          >
-            {#if view === 'grid'}
-              <!-- carousel icon -->
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                <path d="M2 4h12v8H2V4zm-2 1v6h1V5H0zm15 0v6h1V5h-1zM3 5h10v6H3V5z"/>
-              </svg>
-            {:else}
-              <!-- grid icon -->
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                <path d="M1 1h6v6H1V1zm8 0h6v6H9V1zM1 9h6v6H1V9zm8 0h6v6H9V9z"/>
-              </svg>
-            {/if}
-          </button>
-        {/if}
-        {#if canFullscreen && !isFullscreen}
-          <button
-            class="view-btn"
-            onclick={toggleFullscreen}
-            title={isFullscreen ? m.nav_exit_fullscreen() : m.nav_fullscreen()}
-          >
-            {#if isFullscreen}
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                <path d="M5.5 1H2a1 1 0 0 0-1 1v3.5h1.5V2.5H5.5V1zM1 11.5V15a1 1 0 0 0 1 1h3.5v-1.5H2.5V11.5H1zM14 1h-3.5v1.5h2.5V5.5H15V2a1 1 0 0 0-1-1zM13.5 13.5H11V15h3.5a1 1 0 0 0 1-1v-3.5H14v2.5z"/>
-              </svg>
-            {:else}
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                <path d="M1 1h4.5v1.5H2.5V5.5H1V1zM10.5 1H15v4.5h-1.5V2.5H10.5V1zM1 10.5h1.5v2.5h3v1.5H1v-4zM13.5 13H10.5v1.5H15V10.5h-1.5V13z"/>
-              </svg>
-            {/if}
-          </button>
-        {/if}
+      <!-- The sort order control will sit left of the switcher, which stays the
+           rightmost control. -->
+      <div class="switcher" role="group" aria-label={m.toolbar_view()}>
+        <button
+          aria-label={m.toolbar_grid()}
+          title={m.toolbar_grid()}
+          aria-pressed={view === 'grid'}
+          onclick={() => { view = 'grid'; }}
+        >
+          <span class="segment">
+            <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <rect x="2.5" y="2.5" width="5" height="5" rx="1" />
+              <rect x="10.5" y="2.5" width="5" height="5" rx="1" />
+              <rect x="2.5" y="10.5" width="5" height="5" rx="1" />
+              <rect x="10.5" y="10.5" width="5" height="5" rx="1" />
+            </svg>
+          </span>
+        </button>
+        <span class="divider" aria-hidden="true"></span>
+        <button
+          aria-label={m.toolbar_preview()}
+          title={m.toolbar_preview()}
+          aria-pressed={view === 'preview'}
+          disabled={selectedIndex === null}
+          onclick={() => { view = 'preview'; }}
+        >
+          <span class="segment">
+            <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <rect x="2.5" y="3.5" width="13" height="11" rx="1.5" />
+              <path d="M2.5 12l4-4 3 3 2-2 4 4" />
+            </svg>
+          </span>
+        </button>
       </div>
     </header>
 
@@ -240,6 +282,9 @@
         {thumbnailTile}
         serverPage={serverPage}
         {pageMap}
+        width={gridWidth}
+        fullscreenHeight={fullscreenGridHeight}
+        {error}
         onFetchServerPage={fetchServerPage}
         onSelect={(i) => { selectedIndex = i; view = 'preview'; }}
         onPageSelect={(i) => { selectedIndex = i; }}
@@ -253,21 +298,17 @@
           {selectedIndex}
           active={view === 'preview'}
           {isFullscreen}
-          inlineMaxHeight={INLINE_PREVIEW_MAX}
+          inlineMaxHeight={inlinePreviewMax}
+          {serverPage}
+          {pageMap}
+          {error}
+          onFetchServerPage={fetchServerPage}
           onNavigate={(i) => (selectedIndex = i)}
           {previewUrl}
           {videoUrl}
         />
       </div>
     {/if}
-
-    <div class="status">
-      {#if view === 'preview' && selectedIndex !== null}
-        {selectedIndex + 1} / {grandTotalCount}
-      {:else}
-        {status}
-      {/if}
-    </div>
   {/if}
 </div>
 
@@ -283,46 +324,102 @@
     display: flex;
     flex-direction: column;
     height: 100%;
+    box-sizing: border-box;
     overflow: hidden;
     background: var(--color-background-tertiary);
     color: var(--color-text-primary);
     font-family: var(--font-sans, system-ui, sans-serif);
   }
 
-  header {
+  /* The gallery sits inside the host's safe area. (The indexing view reports
+     its own measured height, which does not include this padding.) */
+  .app.gallery {
+    padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  }
+
+  /* One toolbar, no border or background of its own: title on the left, the
+     view switcher as the rightmost control. Fixed height (layout.js
+     TOOLBAR_HEIGHT). */
+  .toolbar {
+    flex: none;
+    height: 64px;
+    box-sizing: border-box;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    padding: 0.75rem 1rem;
-    background: var(--color-background-secondary);
-    border-bottom: var(--border-width-regular, 0.5px) solid var(--color-border-primary);
+    gap: 12px;
+    padding: 0 12px 0 16px;
   }
 
-  header h1 {
+  .toolbar h1 {
+    flex: 1;
+    min-width: 0;
     margin: 0;
-    font-size: 1.1rem;
+    font-size: var(--font-text-md-size, 16px);
+    line-height: var(--font-text-md-line-height, 1.4);
     font-weight: var(--font-weight-semibold, 600);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
-  .header-actions {
+  /* Segmented Grid | Preview switcher: a light capsule of icon-only segments;
+     the selected one gets a darker pill fill and a darker icon. */
+  .switcher {
+    flex: none;
     display: flex;
-    gap: 0.4rem;
-    flex-shrink: 0;
+    align-items: center;
+    padding: 0 2px;
+    border-radius: var(--border-radius-full, 9999px);
+    background: var(--color-background-primary);
+    border: var(--border-width-regular, 0.5px) solid var(--color-border-secondary);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
   }
 
-  .view-btn {
-    background: none;
-    border: var(--border-width-regular, 0.5px) solid var(--color-border-primary);
+  .switcher button {
+    width: 48px;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     color: var(--color-text-secondary);
     cursor: pointer;
-    padding: 0.3rem 0.4rem;
-    border-radius: var(--border-radius-xs, 4px);
-    line-height: 0;
   }
 
-  .view-btn:hover {
-    background: var(--color-background-primary);
+  .switcher button[aria-pressed='true'] {
     color: var(--color-text-primary);
+  }
+
+  .switcher button:disabled {
+    color: var(--color-text-tertiary);
+    cursor: default;
+  }
+
+  .switcher button:focus-visible {
+    outline: 2px solid var(--color-ring-primary);
+    outline-offset: -2px;
+    border-radius: var(--border-radius-full, 9999px);
+  }
+
+  .segment {
+    width: 38px;
+    height: 28px;
+    border-radius: var(--border-radius-full, 9999px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .switcher button[aria-pressed='true'] .segment {
+    background: var(--color-border-tertiary);
+  }
+
+  .divider {
+    width: 1px;
+    height: 18px;
+    background: var(--color-border-secondary);
   }
 
   .view {
@@ -331,13 +428,5 @@
 
   .view.hidden {
     display: none;
-  }
-
-  .status {
-    padding: 0.4rem 1rem;
-    font-size: 0.8rem;
-    color: var(--color-text-tertiary);
-    background: var(--color-background-secondary);
-    border-top: var(--border-width-regular, 0.5px) solid var(--color-border-primary);
   }
 </style>

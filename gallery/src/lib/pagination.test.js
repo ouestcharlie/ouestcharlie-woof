@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { absolutePageFromMap, totalDisplayPages } from './pagination.js';
+import { absolutePageFromMap, totalDisplayPages, itemOffset, displayPageRange } from './pagination.js';
 
 describe('totalDisplayPages', () => {
   it('returns 1 for an empty map', () => {
@@ -65,5 +65,48 @@ describe('absolutePageFromMap', () => {
 
   it('handles a single one-item map', () => {
     expect(absolutePageFromMap([{ pageSize: 1, pageCount: 1, totalCount: 1 }], 0, 0, 12)).toBe(0);
+  });
+});
+
+describe('itemOffset', () => {
+  it('is 0 for the first server page', () => {
+    expect(itemOffset([{ pageSize: 500, pageCount: 3, totalCount: 1200 }], 0)).toBe(0);
+  });
+
+  it('counts full pages before the server page in a single entry', () => {
+    const map = [{ pageSize: 500, pageCount: 3, totalCount: 1200 }];
+    expect(itemOffset(map, 1)).toBe(500);
+    expect(itemOffset(map, 2)).toBe(1000);
+  });
+
+  it('counts a prior entry by its totalCount, partial last page included', () => {
+    const chained = [
+      { pageSize: 500, pageCount: 2, totalCount: 620 }, // pages of 500 and 120
+      { pageSize: 300, pageCount: 2, totalCount: 450 }, // pages of 300 and 150
+    ];
+    expect(itemOffset(chained, 2)).toBe(620);
+    expect(itemOffset(chained, 3)).toBe(920);
+  });
+});
+
+describe('displayPageRange', () => {
+  const map = [{ pageSize: 500, pageCount: 2, totalCount: 620 }];
+
+  it('covers a full first display page', () => {
+    expect(displayPageRange(map, 0, 0, 18, 500)).toEqual({ first: 1, last: 18 });
+  });
+
+  it('adds the local display page', () => {
+    expect(displayPageRange(map, 0, 2, 18, 500)).toEqual({ first: 37, last: 54 });
+  });
+
+  it('clips the last display page of a server page to the loaded items', () => {
+    // 500 = 27 × 18 + 14 → local page 27 holds items 487–500.
+    expect(displayPageRange(map, 0, 27, 18, 500)).toEqual({ first: 487, last: 500 });
+  });
+
+  it('offsets by the server pages before', () => {
+    expect(displayPageRange(map, 1, 0, 18, 120)).toEqual({ first: 501, last: 518 });
+    expect(displayPageRange(map, 1, 6, 18, 120)).toEqual({ first: 609, last: 620 });
   });
 });

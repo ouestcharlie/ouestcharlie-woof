@@ -62,3 +62,39 @@ export function totalDisplayPages(pageMap, displayPageSize) {
   }, 0);
   return Math.max(1, total);
 }
+
+/**
+ * Number of items in all the server pages before `serverPage`.
+ *
+ * @param {Array<{pageSize: number, pageCount: number, totalCount: number}>} pageMap
+ * @param {number} serverPage - zero-based server page index
+ * @returns {number}
+ */
+export function itemOffset(pageMap, serverPage) {
+  let offset = 0;
+  let remaining = serverPage;
+  for (const { pageSize, pageCount, totalCount } of pageMap) {
+    if (remaining < pageCount) return offset + remaining * pageSize;
+    offset += totalCount;
+    remaining -= pageCount;
+  }
+  return offset;
+}
+
+/**
+ * One-based, inclusive range of the items shown on a display page, for a
+ * "first–last of total" label.
+ *
+ * @param {Array<{pageSize: number, pageCount: number, totalCount: number}>} pageMap
+ * @param {number} serverPage - zero-based server page index
+ * @param {number} localPage - zero-based display page within that server page
+ * @param {number} displayPageSize - tiles per display page (> 0)
+ * @param {number} loaded - number of items loaded for that server page
+ * @returns {{first: number, last: number}}
+ */
+export function displayPageRange(pageMap, serverPage, localPage, displayPageSize, loaded) {
+  const before = itemOffset(pageMap, serverPage);
+  const first = before + localPage * displayPageSize + 1;
+  const last = Math.min(first + displayPageSize - 1, before + loaded);
+  return { first, last };
+}

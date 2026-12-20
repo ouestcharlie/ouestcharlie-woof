@@ -31,7 +31,7 @@ vi.mock('./api.svelte.js', () => ({
 const applyLocale = vi.fn();
 vi.mock('./locale.js', () => ({ applyLocale: (...a) => applyLocale(...a) }));
 
-import { initMcpSession } from './mcpSession.svelte.js';
+import { initMcpSession, safeAreaInsets } from './mcpSession.svelte.js';
 import { applyHostStyleVariables, applyDocumentTheme } from '@modelcontextprotocol/ext-apps';
 
 function makeHandlers() {
@@ -39,6 +39,7 @@ function makeHandlers() {
     onApp: vi.fn(),
     onReady: vi.fn(),
     onDisplayMode: vi.fn(),
+    onSafeArea: vi.fn(),
     onIndexing: vi.fn(),
     onGallery: vi.fn(),
   };
@@ -50,6 +51,7 @@ function toolResult(payload) {
 }
 
 beforeEach(() => {
+  vi.spyOn(console, 'debug').mockImplementation(() => {});
   instances.length = 0;
   connectResult = new Promise(() => {}); // never resolves unless a test overrides
   hostContext = {};
@@ -167,5 +169,48 @@ describe('initMcpSession — connect handshake', () => {
     await connectResult.catch(() => {});
     await Promise.resolve();
     expect(h.onReady).not.toHaveBeenCalled();
+  });
+});
+
+describe('initMcpSession — safe area', () => {
+  const ZERO = { top: 0, right: 0, bottom: 0, left: 0 };
+
+  async function connected(ctx) {
+    hostContext = ctx;
+    connectResult = Promise.resolve();
+    const h = makeHandlers();
+    initMcpSession(h);
+    await connectResult;
+    await Promise.resolve();
+    return h;
+  }
+
+  it('reports the host insets on connect', async () => {
+    const h = await connected({ safeAreaInsets: { top: 8, right: 0, bottom: 24, left: 4 } });
+    expect(h.onSafeArea).toHaveBeenCalledWith({ top: 8, right: 0, bottom: 24, left: 4 });
+  });
+
+  it('reports zeros on connect when the host sends none', async () => {
+    const h = await connected({});
+    expect(h.onSafeArea).toHaveBeenCalledWith(ZERO);
+  });
+
+  it('reports new insets on a context change', () => {
+    const h = makeHandlers();
+    initMcpSession(h);
+    instances[0].onhostcontextchanged({ safeAreaInsets: { top: 0, right: 0, bottom: 40, left: 0 } });
+    expect(h.onSafeArea).toHaveBeenCalledWith({ top: 0, right: 0, bottom: 40, left: 0 });
+  });
+
+  it('keeps the last insets when a context change does not carry them', () => {
+    const h = makeHandlers();
+    initMcpSession(h);
+    instances[0].onhostcontextchanged({ theme: 'dark' });
+    expect(h.onSafeArea).not.toHaveBeenCalled();
+  });
+
+  it('counts missing or invalid sides as 0', () => {
+    expect(safeAreaInsets(undefined)).toEqual(ZERO);
+    expect(safeAreaInsets({ top: 10, bottom: -3, left: Number.NaN })).toEqual({ ...ZERO, top: 10 });
   });
 });
