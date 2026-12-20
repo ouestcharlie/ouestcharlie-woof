@@ -4,6 +4,7 @@
   "toolbar_grid": "网格",
   "toolbar_preview": "预览",
   "toolbar_reverse_sort": "排序方式：{label}。反转顺序",
+  "grid_unknown_date": "日期未知",
   "sort_newest_first": "最新优先",
   "sort_oldest_first": "最旧优先",
   "sort_highest_first": "最高优先",

@@ -13,6 +13,8 @@ import {
   MAX_STAGE_GROWTH,
   TOOLBAR_HEIGHT,
   FOOTER_HEIGHT,
+  BAND_HEIGHT,
+  ROWS,
   thumbsPerSide,
 } from './layout.js';
 
@@ -60,6 +62,32 @@ describe('gridRows', () => {
     expect(gridRows(1280, 200)).toBe(3);
     expect(gridRows(1280, 0)).toBe(3);
   });
+
+  it('is unchanged when bandHeight is 0 (headings off)', () => {
+    for (const [width, height] of [[1280, 672], [720, 400], [360, 1600]]) {
+      expect(gridRows(width, height, 0)).toBe(gridRows(width, height));
+    }
+  });
+
+  it('fits fewer rows in the same height once each row reserves a band', () => {
+    // Same inputs as the first test above, now with the heading band added
+    // to every row's footprint.
+    const withoutBands = gridRows(1280, 672);
+    const withBands = gridRows(1280, 672, BAND_HEIGHT);
+    expect(withBands).toBeLessThan(withoutBands);
+  });
+
+  it('keeps the rows (band included) within the available height', () => {
+    for (const [width, height] of [[1280, 672], [1920, 952], [800, 1100], [360, 1600]]) {
+      const rows = gridRows(width, height, BAND_HEIGHT);
+      const tile = tileSize(width, chatColumns(width));
+      expect(rows * (tile + BAND_HEIGHT) + (rows - 1) * 2).toBeLessThanOrEqual(height);
+    }
+  });
+
+  it('keeps at least ROWS rows even with a band on a short screen', () => {
+    expect(gridRows(1280, 200, BAND_HEIGHT)).toBe(ROWS);
+  });
 });
 
 describe('inline height', () => {
@@ -74,6 +102,28 @@ describe('inline height', () => {
       .toBe(Math.round(TOOLBAR_HEIGHT + grid + FOOTER_HEIGHT));
     expect(inlineGalleryHeight(720, { top: 10, bottom: 24 }))
       .toBe(Math.round(10 + TOOLBAR_HEIGHT + grid + FOOTER_HEIGHT + 24));
+  });
+
+  it('is unchanged when bandHeight is 0 (headings off)', () => {
+    expect(inlineGridHeight(720, 0)).toBe(inlineGridHeight(720));
+  });
+
+  it('adds the band height to every row when headings are on', () => {
+    // Same 720 px → 6 columns, tile = 118.33, as the no-headings case above,
+    // now with a BAND_HEIGHT band counted above each of the 3 rows.
+    const tile = 118.33333333333333;
+    expect(inlineGridHeight(720, BAND_HEIGHT))
+      .toBeCloseTo(ROWS * (tile + BAND_HEIGHT) + (ROWS - 1) * 2, 5);
+    expect(inlineGridHeight(720, BAND_HEIGHT)).toBeGreaterThan(inlineGridHeight(720));
+  });
+
+  it('grows by exactly ROWS × BAND_HEIGHT over the no-headings height', () => {
+    // The tile term is identical with and without the band (same width, same
+    // ROWS, same GAP), so the whole difference is the band added ROWS times.
+    for (const width of [340, 720, 1280, 4000]) {
+      expect(inlineGridHeight(width, BAND_HEIGHT) - inlineGridHeight(width))
+        .toBeCloseTo(ROWS * BAND_HEIGHT, 5);
+    }
   });
 });
 
@@ -103,6 +153,15 @@ describe('inline stage height', () => {
   it('is added to toolbar, footer and insets in the reported height', () => {
     expect(inlineGalleryHeight(400, { top: 0, bottom: 0 }, 5 / 4))
       .toBe(Math.round(TOOLBAR_HEIGHT + 500 + FOOTER_HEIGHT));
+  });
+
+  it('starts at the band-included rows height when headings are on', () => {
+    expect(inlineStageHeight(720, 0, BAND_HEIGHT)).toBe(inlineGridHeight(720, BAND_HEIGHT));
+    expect(inlineStageHeight(720, 0, BAND_HEIGHT)).toBeGreaterThan(inlineStageHeight(720));
+  });
+
+  it('is unchanged when bandHeight is 0 (headings off)', () => {
+    expect(inlineStageHeight(720, 2, 0)).toBe(inlineStageHeight(720, 2));
   });
 });
 

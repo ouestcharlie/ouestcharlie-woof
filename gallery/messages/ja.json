@@ -4,6 +4,7 @@
   "toolbar_grid": "グリッド",
   "toolbar_preview": "プレビュー",
   "toolbar_reverse_sort": "並べ替え順: {label}。順序を反転",
+  "grid_unknown_date": "日付不明",
   "sort_newest_first": "新しい順",
   "sort_oldest_first": "古い順",
   "sort_highest_first": "高い順",

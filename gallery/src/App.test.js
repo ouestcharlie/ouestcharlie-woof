@@ -518,58 +518,19 @@ describe('App — reverse sort order', () => {
     );
   });
 
-  it('keeps Preview on the same item, mirrored to the opposite position', async () => {
-    const pm = [{ pageSize: 500, pageCount: 1, totalCount: 260 }];
-    const original = makeReversibleSession({ matches: makeMatches(3), pageMap: pm });
-    const reversed = makeReversibleSession({
-      matches: makeMatches(3),
-      pageMap: pm,
-      sort: { by: 'dateTaken', order: 'asc', reversible: true },
-    });
-    global.fetch = vi.fn()
-      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(original) })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve({ session_id: 'rtok-rev', ...reversed }),
-      });
+  it('hides the button in Preview and shows it again in Grid', async () => {
+    const session = makeReversibleSession({ matches: makeMatches(3) });
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(session) });
 
-    const { getByLabelText, getByText } = render(App);
+    const { getByLabelText, queryByLabelText } = render(App);
     await waitFor(() => expect(getByLabelText('Preview')).toBeEnabled());
-    // Item index 2 (0-based) of 260 → "3 of 260".
+    expect(queryByLabelText(/Sort order/)).not.toBeNull();
+
     await fireEvent.click(getByLabelText('Preview'));
-    await waitFor(() => expect(getByText('1 of 260')).toBeTruthy());
-    await fireEvent.keyDown(window, { key: 'ArrowRight' });
-    await fireEvent.keyDown(window, { key: 'ArrowRight' });
-    await waitFor(() => expect(getByText('3 of 260')).toBeTruthy());
+    expect(queryByLabelText(/Sort order/)).toBeNull();
 
-    await fireEvent.click(getByLabelText(/Sort order/));
-    // position 2 (0-based) of 260 → mirrored to 260 - 1 - 2 = 257 (0-based) → "258 of 260".
-    await waitFor(() => expect(getByText('258 of 260')).toBeTruthy());
-  });
-
-  it('does not reset the view away from Preview', async () => {
-    const original = makeReversibleSession({ matches: makeMatches(3) });
-    const reversed = makeReversibleSession({
-      matches: makeMatches(3),
-      sort: { by: 'dateTaken', order: 'asc', reversible: true },
-    });
-    global.fetch = vi.fn()
-      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(original) })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: () => Promise.resolve({ session_id: 'rtok-rev', ...reversed }),
-      });
-
-    const { getByLabelText } = render(App);
-    await waitFor(() => expect(getByLabelText('Preview')).toBeEnabled());
-    await fireEvent.click(getByLabelText('Preview'));
-    expect(getByLabelText('Preview')).toHaveAttribute('aria-pressed', 'true');
-
-    await fireEvent.click(getByLabelText(/Sort order/));
-    await waitFor(() =>
-      expect(getByLabelText('Sort order: Oldest first. Reverse the order')).toBeTruthy(),
-    );
-    expect(getByLabelText('Preview')).toHaveAttribute('aria-pressed', 'true');
+    await fireEvent.click(getByLabelText('Grid'));
+    expect(queryByLabelText(/Sort order/)).not.toBeNull();
   });
 });
 
@@ -718,10 +679,14 @@ describe('App — thumbnail-strip prefetch and page cache', () => {
       expect(global.fetch).toHaveBeenCalledWith('http://localhost/gallery/rtok2/results/page/1'),
     );
 
+    // Reverse is offered in Grid only: back to Grid, reverse, then Preview again.
+    await fireEvent.click(getByLabelText('Grid'));
     await fireEvent.click(getByLabelText(/Sort order/));
     await waitFor(() =>
-      expect(getByLabelText('Sort order: Newest first. Reverse the order')).toBeTruthy(),
+      expect(getByLabelText('Sort order: Oldest first. Reverse the order')).toBeTruthy(),
     );
+    await fireEvent.click(getByLabelText('Preview'));
+    await waitFor(() => expect(getByText('1 of 30')).toBeTruthy());
     await fireEvent.keyDown(window, { key: 'ArrowRight' });
     // The reversed session's own page 1 must be fetched — the original
     // session's cached page 1 (a different session) cannot serve it.

@@ -4,6 +4,7 @@
   "toolbar_grid": "Cuadrícula",
   "toolbar_preview": "Vista previa",
   "toolbar_reverse_sort": "Orden: {label}. Invertir el orden",
+  "grid_unknown_date": "Fecha desconocida",
   "sort_newest_first": "Más reciente primero",
   "sort_oldest_first": "Más antiguo primero",
   "sort_highest_first": "Más alto primero",

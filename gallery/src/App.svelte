@@ -21,6 +21,7 @@
   import {
     TOOLBAR_HEIGHT,
     FOOTER_HEIGHT,
+    BAND_HEIGHT,
     NARROW_BREAKPOINT,
     inlineGalleryHeight,
     inlineStageHeight,
@@ -84,6 +85,12 @@
   // measured here (also used for tile sizing), no CSS media query.
   let narrow = $derived(gridWidth < NARROW_BREAKPOINT);
 
+  // Day headings are on for the whole result (only `sort.by` matters —
+  // reversing via the toolbar button keeps the field, only flips the order),
+  // so the card height is stable while paging within one result and only
+  // differs between a headings-on and a headings-off result.
+  let bandHeight = $derived(sort.by === 'dateTaken' ? BAND_HEIGHT : 0);
+
   // Full screen: tiles are sized from the height left for the grid. Laid out
   // by the container's size, not the display mode alone: in full screen the
   // iframe viewport is fixed by the host, so its height is stable.
@@ -115,7 +122,7 @@
   // Full screen: what the fixed viewport leaves. Chat card: the grid rows,
   // grown for the tallest item shown in Preview.
   let stageHeight = $derived(
-    isFullscreen ? fullscreenGridHeight : inlineStageHeight(gridWidth, tallestRatio),
+    isFullscreen ? fullscreenGridHeight : inlineStageHeight(gridWidth, tallestRatio, bandHeight),
   );
 
   // body { height: 100%; overflow: hidden } prevents the SDK's autoResize (ResizeObserver on body)
@@ -124,7 +131,7 @@
   // The inline height depends on the width and on the tallest item shown
   // (toolbar + stage + footer + vertical insets), never on the iframe height:
   // the host sets the width, so there is no feedback loop.
-  let inlineHeight = $derived(inlineGalleryHeight(gridWidth, safeArea, tallestRatio));
+  let inlineHeight = $derived(inlineGalleryHeight(gridWidth, safeArea, tallestRatio, bandHeight));
 
   let reportedHeight = null;
   $effect(() => {
@@ -198,14 +205,11 @@
   // thumbnails depend on. Pressing twice returns to the original session: the
   // target order's session id is reused if still alive, falling back to a
   // fresh reverseSession() call otherwise (including on a stale id's 404).
+  // Offered in Grid only, which then shows the first page of the new order.
   async function onReverseSort() {
     if (!sort.reversible || reversing) return;
     reversing = true;
     const targetOrder = sort.order === 'desc' ? 'asc' : 'desc';
-    const pageSize = pageMap?.[0]?.pageSize ?? 0;
-    const total = pageMap?.[0]?.totalCount ?? 0;
-    const hadPreview = view === 'preview' && selectedIndex !== null;
-    const oldPosition = hadPreview ? serverPage * pageSize + selectedIndex : null;
 
     try {
       let targetId = reverseSessionIds[targetOrder];
@@ -225,15 +229,6 @@
       reverseSessionIds = { ...reverseSessionIds, [targetOrder]: targetId };
       initSessionId(targetId);
       applySession(data, targetId, 0, false);
-
-      if (hadPreview) {
-        const newPosition = total - 1 - oldPosition;
-        const newServerPage = pageSize > 0 ? Math.floor(newPosition / pageSize) : 0;
-        const newLocalIndex = pageSize > 0 ? newPosition % pageSize : newPosition;
-        if (newServerPage !== serverPage) await fetchServerPage(newServerPage);
-        selectedIndex = newLocalIndex;
-        view = 'preview';
-      }
     } catch (err) {
       error = m.status_error({ message: err.message });
     } finally {
@@ -441,7 +436,9 @@
   {:else}
     <header class="toolbar">
       <h1>{querySummary || 'OuEstCharlie'}</h1>
-      {#if sort.reversible}
+      <!-- Grid only: the order is a property of the list; Preview shows one
+           item, where reversing makes no sense. -->
+      {#if sort.reversible && view === 'grid'}
         <button
           class="reverse-sort"
           aria-label={m.toolbar_reverse_sort({ label: sortOrderLabel() })}
@@ -502,6 +499,7 @@
         width={gridWidth}
         {stageHeight}
         {error}
+        sortBy={sort.by}
         onFetchServerPage={fetchServerPage}
         onSelect={(i) => { selectedIndex = i; view = 'preview'; }}
         onPageSelect={(i) => { selectedIndex = i; }}

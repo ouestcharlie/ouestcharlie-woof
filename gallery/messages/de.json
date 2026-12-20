@@ -4,6 +4,7 @@
   "toolbar_grid": "Raster",
   "toolbar_preview": "Vorschau",
   "toolbar_reverse_sort": "Sortierreihenfolge: {label}. Reihenfolge umkehren",
+  "grid_unknown_date": "Unbekanntes Datum",
   "sort_newest_first": "Neueste zuerst",
   "sort_oldest_first": "Älteste zuerst",
   "sort_highest_first": "Höchste zuerst",
