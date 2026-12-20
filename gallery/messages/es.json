@@ -35,7 +35,7 @@
   "field_iso": "ISO",
   "field_aperture": "Apertura",
   "field_exposure": "Exposición",
-  "field_focal_length": "Distancia focal",
+  "field_focal_length": "Focal",
   "field_focal_length_actual": "Distancia focal real: {value}",
   "indexing_title": "Indexando {scope}",
   "indexing_scope_partitions_one": "{count} partición en {library}",

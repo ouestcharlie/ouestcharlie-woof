@@ -486,6 +486,7 @@
           {/each}
         </div>
       {/if}
+      <div class="fields">
       {#if match.dateTaken}
         <div class="field"><span class="field-key">{m.field_date()}</span><span class="field-val">{formatDate(match.dateTaken)}</span></div>
       {/if}
@@ -499,11 +500,13 @@
       {#if durationLine}
         <div class="field"><span class="field-key">{m.field_duration()}</span><span class="field-val">{durationLine}</span></div>
       {/if}
+      </div>
     </section>
 
     {#if isVideo}
       <section class="subpane" class:bordered={narrow}>
         <h3 class:visually-hidden={narrow}>{m.preview_camera()}</h3>
+        <div class="fields">
         {#if codecName}
           <div class="field">
             <span class="field-key">{m.field_codec()}</span>
@@ -518,6 +521,7 @@
         {#if match.hasAudio != null}
           <div class="field"><span class="field-key">{m.field_audio()}</span><span class="field-val">{match.hasAudio ? m.preview_audio_yes() : m.preview_audio_no()}</span></div>
         {/if}
+        </div>
       </section>
     {:else}
       <section class="subpane" class:bordered={narrow}>
@@ -747,7 +751,7 @@
     flex: 1;
     min-height: 0;
     padding: 3.5rem 1rem 1rem;
-    overflow-y: scroll;
+    overflow-y: auto;
     scrollbar-width: thin;
   }
 
@@ -803,15 +807,14 @@
   }
 
   /* Docked details panel (>= 600px). Same height as the stage; width does
-     not affect it. Scrolls inside itself, scrollbar always visible so a long
-     tag list doesn't hide its own affordance. */
+     not affect it. Scrolls inside itself, with a scrollbar only when the
+     content is taller than the stage. Flat like the photo area next to it:
+     no border, square corners. */
   .details-panel {
     flex: none;
     display: flex;
     flex-direction: column;
     background: var(--color-background-primary);
-    border: var(--border-width-regular, 0.5px) solid var(--color-border-secondary);
-    border-radius: 12px;
     color: var(--color-text-primary);
     overflow: hidden;
   }
@@ -820,7 +823,7 @@
     flex: 1;
     min-height: 0;
     padding: 0.9rem 1rem 1rem;
-    overflow-y: scroll;
+    overflow-y: auto;
     scrollbar-width: thin;
   }
 
@@ -869,12 +872,27 @@
 
   .field-key {
     flex-shrink: 0;
-    width: 6.5rem;
     opacity: 0.6;
   }
 
   .field-val {
+    min-width: 0;
     word-break: break-word;
+  }
+
+  /* Key/value rows share one grid: the key column is as wide as the longest
+     label (at most 45% of the panel), and values take the rest. Each row is a
+     subgrid, so it keeps its own padding. */
+  .fields {
+    display: grid;
+    grid-template-columns: fit-content(45%) minmax(0, 1fr);
+    column-gap: 0.75rem;
+  }
+
+  .fields > .field {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
   }
 
   .field.empty {
