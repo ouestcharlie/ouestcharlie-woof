@@ -38,6 +38,7 @@
   "field_aperture": "Aperture",
   "field_exposure": "Exposure",
   "field_focal_length": "Focal length",
+  "field_focal_length_actual": "Actual focal length: {value}",
   "indexing_title": "Indexing {scope}",
   "indexing_scope_partitions_one": "{count} partition in {library}",
   "indexing_scope_partitions_other": "{count} partitions in {library}",

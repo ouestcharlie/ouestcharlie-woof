@@ -36,6 +36,7 @@
   "field_aperture": "Blende",
   "field_exposure": "Belichtung",
   "field_focal_length": "Brennweite",
+  "field_focal_length_actual": "Tatsächliche Brennweite: {value}",
   "indexing_title": "Indizierung von {scope}",
   "indexing_scope_partitions_one": "{count} Partition in {library}",
   "indexing_scope_partitions_other": "{count} Partitionen in {library}",

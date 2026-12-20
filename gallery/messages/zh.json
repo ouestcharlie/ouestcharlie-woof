@@ -36,6 +36,7 @@
   "field_aperture": "光圈",
   "field_exposure": "曝光",
   "field_focal_length": "焦距",
+  "field_focal_length_actual": "实际焦距：{value}",
   "indexing_title": "正在索引 {scope}",
   "indexing_scope_partitions_one": "{library} 中的 {count} 个分区",
   "indexing_scope_partitions_other": "{library} 中的 {count} 个分区",

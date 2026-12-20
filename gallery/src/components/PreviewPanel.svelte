@@ -8,6 +8,7 @@
     formatAperture,
     formatExposure,
     formatFocal,
+    formatFocalActual,
     formatDuration,
     codecLabel,
     codecUnplayable,
@@ -529,16 +530,19 @@
         {#if !noCameraData}
           <div class="camera-cells">
             {#if match.isoSpeed != null}
-              <div class="cell"><span class="field-key">{m.field_iso()}</span><span class="field-val">{match.isoSpeed}</span></div>
+              <div class="cell"><span class="cell-val">{match.isoSpeed}</span><span class="cell-key">{m.field_iso()}</span></div>
             {/if}
             {#if formatAperture(match.aperture)}
-              <div class="cell"><span class="field-key">{m.field_aperture()}</span><span class="field-val">{formatAperture(match.aperture)}</span></div>
+              <div class="cell"><span class="cell-val">{formatAperture(match.aperture)}</span><span class="cell-key">{m.field_aperture()}</span></div>
             {/if}
             {#if formatExposure(match.exposureTime)}
-              <div class="cell"><span class="field-key">{m.field_exposure()}</span><span class="field-val">{formatExposure(match.exposureTime)}</span></div>
+              <div class="cell"><span class="cell-val">{formatExposure(match.exposureTime)}</span><span class="cell-key">{m.field_exposure()}</span></div>
             {/if}
             {#if formatFocal(match)}
-              <div class="cell"><span class="field-key">{m.field_focal_length()}</span><span class="field-val">{formatFocal(match)}</span></div>
+              {@const actual = formatFocalActual(match)}
+              <div class="cell" title={actual ? m.field_focal_length_actual({ value: actual }) : undefined}>
+                <span class="cell-val">{formatFocal(match)}</span><span class="cell-key">{m.field_focal_length()}</span>
+              </div>
             {/if}
           </div>
         {:else}
@@ -858,20 +862,33 @@
   .camera-cells {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
-    gap: 0.4rem 0.6rem;
+    gap: 4px;
   }
 
+  /* Camera pill: value over its label, centered. Same translucent fill as the
+     tag pills, so it reads on the docked panel and on the dark overlay. */
   .cell {
     display: flex;
     flex-direction: column;
-    font-size: 0.78rem;
+    align-items: center;
+    padding: 8px 4px;
+    border-radius: 8px;
+    background: var(--color-border-tertiary, rgba(128, 128, 128, 0.18));
+    text-align: center;
   }
 
-  .cell .field-key {
-    width: auto;
-    font-size: 0.68rem;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
+  .cell-val {
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .cell-key {
+    font-size: 0.75rem;
+    line-height: 1.4;
+    opacity: 0.6;
   }
 
   /* Inline playability warning next to the codec row. */

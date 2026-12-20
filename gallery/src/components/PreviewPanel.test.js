@@ -627,8 +627,11 @@ describe('PreviewPanel — panel content', () => {
     });
     expect(getByText(/Canon EOS R5/)).toBeTruthy();
     expect(getByText(/RF 24-70mm/)).toBeTruthy();
-    expect(getByText('f/1.8')).toBeTruthy();
-    expect(getByText('5.5 mm (23 mm eq.)')).toBeTruthy();
+    expect(getByText('ƒ/1.8')).toBeTruthy();
+    // Only the 35mm equivalent is shown; the actual length is in the tooltip.
+    const focal = getByText('23 mm');
+    expect(focal.closest('.cell').getAttribute('title')).toBe('Actual focal length: 5.5 mm');
+    expect(container.textContent).not.toContain('5.5 mm');
     expect(container.querySelector('.camera-cells')).not.toBeNull();
   });
 

@@ -36,6 +36,7 @@
   "field_aperture": "絞り",
   "field_exposure": "露出",
   "field_focal_length": "焦点距離",
+  "field_focal_length_actual": "実焦点距離: {value}",
   "indexing_title": "{scope} をインデックス中",
   "indexing_scope_partitions_one": "{library} 内の {count} 個のパーティション",
   "indexing_scope_partitions_other": "{library} 内の {count} 個のパーティション",

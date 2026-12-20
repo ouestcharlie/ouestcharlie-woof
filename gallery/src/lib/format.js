@@ -50,7 +50,7 @@ export function roundTrim(v, decimals = 1) {
 }
 
 export function formatAperture(v) {
-  return v != null ? `f/${roundTrim(v)}` : null;
+  return v != null ? `ƒ/${roundTrim(v)}` : null;
 }
 
 // Exposure time in seconds → "1/250 s" for sub-second, "2 s" otherwise.
@@ -60,11 +60,19 @@ export function formatExposure(v) {
   return `1/${Math.round(1 / v)} s`;
 }
 
+// Focal length as shown: the 35mm equivalent when known (comparable across
+// cameras), else the actual focal length.
 export function formatFocal(m) {
-  if (m?.focalLength == null) return null;
-  let s = `${roundTrim(m.focalLength)} mm`;
-  if (m.focalLength35mm != null) s += ` (${Math.round(m.focalLength35mm)} mm eq.)`;
-  return s;
+  if (m?.focalLength35mm != null) return `${Math.round(m.focalLength35mm)} mm`;
+  if (m?.focalLength != null) return `${roundTrim(m.focalLength)} mm`;
+  return null;
+}
+
+// Actual focal length, for the tooltip — only when formatFocal shows the
+// 35mm equivalent instead.
+export function formatFocalActual(m) {
+  if (m?.focalLength35mm == null || m?.focalLength == null) return null;
+  return `${roundTrim(m.focalLength)} mm`;
 }
 
 // Video duration in seconds → "mm:ss".
