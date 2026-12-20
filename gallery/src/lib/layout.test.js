@@ -1,0 +1,145 @@
+import { describe, it, expect } from 'vitest';
+import {
+  chatColumns,
+  gridRows,
+  MAX_TILE,
+  MIN_TILE,
+  tileSize,
+  inlineGridHeight,
+  inlineGalleryHeight,
+  inlineStageHeight,
+  fitBox,
+  displayedAspectRatio,
+  MAX_STAGE_GROWTH,
+  TOOLBAR_HEIGHT,
+  FOOTER_HEIGHT,
+} from './layout.js';
+
+describe('chatColumns', () => {
+  it.each([
+    [320, 3], // floor(322 / 114) = 2 → at least 3
+    [600, 5],
+    [720, 6],
+    [1000, 8],
+  ])('%i px → %i columns', (width, cols) => {
+    expect(chatColumns(width)).toBe(cols);
+  });
+
+  it('never goes below 3 columns', () => {
+    expect(chatColumns(0)).toBe(3);
+  });
+});
+
+describe('tile size', () => {
+  it('stays between MIN_TILE and MAX_TILE from 340 px to 4000 px', () => {
+    for (let width = 340; width <= 4000; width++) {
+      const tile = tileSize(width, chatColumns(width));
+      expect(tile).toBeGreaterThanOrEqual(MIN_TILE);
+      expect(tile).toBeLessThanOrEqual(MAX_TILE);
+    }
+  });
+});
+
+describe('gridRows', () => {
+  it('fills the height with width-derived tiles', () => {
+    // 1280 px → 11 columns, tile = (1280 - 20) / 11 = 114.5
+    // 672 px high → floor(674 / 116.5) = 5 rows
+    expect(gridRows(1280, 672)).toBe(5);
+  });
+
+  it('keeps the rows within the available height', () => {
+    for (const [width, height] of [[1280, 672], [1920, 952], [800, 1100], [360, 1600]]) {
+      const rows = gridRows(width, height);
+      const tile = tileSize(width, chatColumns(width));
+      expect(rows * tile + (rows - 1) * 2).toBeLessThanOrEqual(height);
+    }
+  });
+
+  it('keeps at least 3 rows on a short screen or without a usable height', () => {
+    expect(gridRows(1280, 200)).toBe(3);
+    expect(gridRows(1280, 0)).toBe(3);
+  });
+});
+
+describe('inline height', () => {
+  it('stacks 3 rows of width-derived tiles and 2 gaps', () => {
+    // 720 px → 6 columns, tile = (720 - 10) / 6 = 118.33 → 3 × 118.33 + 4 = 359
+    expect(inlineGridHeight(720)).toBeCloseTo(359, 5);
+  });
+
+  it('adds toolbar, footer and the vertical safe-area insets, rounded', () => {
+    const grid = inlineGridHeight(720);
+    expect(inlineGalleryHeight(720, { top: 0, bottom: 0 }))
+      .toBe(Math.round(TOOLBAR_HEIGHT + grid + FOOTER_HEIGHT));
+    expect(inlineGalleryHeight(720, { top: 10, bottom: 24 }))
+      .toBe(Math.round(10 + TOOLBAR_HEIGHT + grid + FOOTER_HEIGHT + 24));
+  });
+});
+
+describe('inline stage height', () => {
+  const rows = inlineGridHeight(720);
+
+  it('is the grid rows height before any Preview', () => {
+    expect(inlineStageHeight(720)).toBe(rows);
+    expect(inlineStageHeight(720, 0)).toBe(rows);
+  });
+
+  it('stays at the rows height for items wider than the stage', () => {
+    // A 3:2 landscape at 400 px (3 columns) wants 267 px, below the 400 px
+    // rows: the stage does not shrink for it.
+    expect(inlineStageHeight(400, 2 / 3)).toBe(inlineGridHeight(400));
+  });
+
+  it('grows to fit a portrait item', () => {
+    // 4:5 portrait at 400 px wants 500 px, more than the 400 px rows.
+    expect(inlineStageHeight(400, 5 / 4)).toBeCloseTo(500, 5);
+  });
+
+  it('is capped at MAX_STAGE_GROWTH times the rows height', () => {
+    expect(inlineStageHeight(720, 3)).toBe(MAX_STAGE_GROWTH * rows);
+  });
+
+  it('is added to toolbar, footer and insets in the reported height', () => {
+    expect(inlineGalleryHeight(400, { top: 0, bottom: 0 }, 5 / 4))
+      .toBe(Math.round(TOOLBAR_HEIGHT + 500 + FOOTER_HEIGHT));
+  });
+});
+
+describe('fitBox', () => {
+  it('fills the width when the item is wider than the stage', () => {
+    expect(fitBox(600, 300, 3)).toEqual({ width: 600, height: 200 });
+  });
+
+  it('fills the height when the item is taller than the stage', () => {
+    expect(fitBox(600, 300, 0.5)).toEqual({ width: 150, height: 300 });
+  });
+
+  it('treats a missing or invalid ratio as square', () => {
+    expect(fitBox(600, 300, 0)).toEqual({ width: 300, height: 300 });
+    expect(fitBox(600, 300, NaN)).toEqual({ width: 300, height: 300 });
+  });
+
+  it('is empty for an empty stage', () => {
+    expect(fitBox(0, 300, 1.5)).toEqual({ width: 0, height: 0 });
+  });
+});
+
+describe('displayedAspectRatio', () => {
+  it('swaps width and height for orientations 5–8', () => {
+    for (const orientation of [5, 6, 7, 8]) {
+      expect(displayedAspectRatio({ width: 4000, height: 3000, orientation })).toBe(0.75);
+    }
+  });
+
+  it('keeps the stored axes for other orientations or none', () => {
+    expect(displayedAspectRatio({ width: 4000, height: 3000, orientation: 1 })).toBeCloseTo(4 / 3);
+    expect(displayedAspectRatio({ width: 4000, height: 3000, orientation: 3 })).toBeCloseTo(4 / 3);
+    expect(displayedAspectRatio({ width: 4000, height: 3000 })).toBeCloseTo(4 / 3);
+  });
+
+  it('is null when the dimensions are unknown', () => {
+    expect(displayedAspectRatio(null)).toBeNull();
+    expect(displayedAspectRatio({ width: 4000 })).toBeNull();
+    expect(displayedAspectRatio({ height: 0, width: 0, orientation: 6 })).toBeNull();
+  });
+});

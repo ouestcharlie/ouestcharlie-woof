@@ -1,7 +1,13 @@
 <script>
   import * as m from '../paraglide/messages.js';
-  import { formatShortDate } from '../lib/format.js';
-  import { absolutePageFromMap, totalDisplayPages } from '../lib/pagination.js';
+  import { formatShortDate, formatDuration } from '../lib/format.js';
+  import {
+    absolutePageFromMap,
+    totalDisplayPages,
+    displayPageRange,
+  } from '../lib/pagination.js';
+  import { GAP, chatColumns, gridRows, tileSize } from '../lib/layout.js';
+  import Pager from './Pager.svelte';
 
   /**
    * @type {{
@@ -10,10 +16,13 @@
    *   selectedIndex: number | null,
    *   thumbnailTile: (match: any) => {url: string, col: number, row: number, cols: number} | null,
    *   serverPage: number,
-   *   pageMap: Array<{pageSize: number, pageCount: number, totalCount: number}>,
-   *   onFetchServerPage: ((page: number) => Promise<void>) | null,
+   *   pageMap: Array<{pageSize: number, pageCount: number, totalCount: number}> | null,
+   *   onFetchServerPage: ((page: number) => Promise<boolean | void>) | null,
    *   onSelect: (index: number) => void,
    *   onPageSelect: (index: number) => void,
+   *   width?: number,
+   *   stageHeight?: number,
+   *   error?: string | null,
    * }}
    */
   let {
@@ -26,6 +35,12 @@
     onFetchServerPage = null,
     onSelect,
     onPageSelect,
+    // Grid width in px: the full width inside the safe area.
+    width = 0,
+    // Height left for the grid rows in full screen; null in the chat card,
+    // where the tile size follows the width only.
+    stageHeight = 0,
+    error = null,
   } = $props();
 
   // Short datetime describes a tile better than the filename; filename is the fallback.
@@ -43,16 +58,22 @@
     return alt === match.filename ? alt : `${alt}\n${match.filename}`;
   }
 
-  const DISPLAY_SIZE = 160; // CSS pixels for each displayed tile
-  const TILE_STRIDE = DISPLAY_SIZE + 4; // tile width + gap
-  const ROWS = 3;
-  // Min-height for the grid so the SDK can measure a meaningful intrinsic height:
-  // ROWS tiles + (ROWS-1) gaps + top/bottom padding (1rem = 16px each).
-  const GRID_MIN_HEIGHT = ROWS * DISPLAY_SIZE + (ROWS - 1) * 4 + 32;
-
-  let gridWidth = $state(0);
-  let columns = $derived(gridWidth > 0 ? Math.max(1, Math.floor((gridWidth + 4) / TILE_STRIDE)) : 1);
-  let displayPageSize = $derived(columns * ROWS);
+  // Tiles are sized from the width, in the chat card and in full screen; the
+  // rows fill the stage height (App: grid rows grown by Preview in the chat
+  // card, what the screen leaves in full screen).
+  let columns = $derived(chatColumns(width));
+  let rows = $derived(gridRows(width, stageHeight));
+  let displayPageSize = $derived(columns * rows);
+  // Explicit px height of the rows area, so a partial last page keeps the
+  // same height and the footer does not move. It is at least the stage
+  // height: in full screen the spare pixels (less than a row) stay below the
+  // rows, and when Preview has grown the chat card for a portrait item the
+  // footer stays where it is in Preview.
+  let rowsHeight = $derived(
+    width > 0
+      ? Math.max(Math.floor(rows * tileSize(width, columns) + (rows - 1) * GAP), Math.floor(stageHeight))
+      : 0,
+  );
 
   // Local page within the current server page (derived from selectedIndex).
   let localPage = $derived(selectedIndex != null ? Math.floor(selectedIndex / displayPageSize) : 0);
@@ -66,148 +87,139 @@
 
   let hasMore = $derived(serverPage < pageMap.reduce((s, e) => s + e.pageCount, 0) - 1);
 
+  let grandTotal = $derived(pageMap.reduce((s, e) => s + e.totalCount, 0));
+
+  let range = $derived(
+    displayPageRange(pageMap, serverPage, localPage, displayPageSize, matches.length),
+  );
+
   let pageMatches = $derived(matches.slice(localPage * displayPageSize, (localPage + 1) * displayPageSize));
 
   async function prevPage() {
+    if (loading) return;
     if (localPage > 0) {
       onPageSelect((localPage - 1) * displayPageSize);
     } else if (serverPage > 0 && onFetchServerPage) {
-      await onFetchServerPage(serverPage - 1);
+      if ((await onFetchServerPage(serverPage - 1)) === false) return;
       // After fetch, select last item of the newly loaded server page.
       onPageSelect(matches.length - 1);
     }
   }
 
   async function nextPage() {
+    if (loading) return;
     if (localPage < localPageCount - 1) {
       onPageSelect((localPage + 1) * displayPageSize);
     } else if (hasMore && onFetchServerPage) {
-      await onFetchServerPage(serverPage + 1);
+      if ((await onFetchServerPage(serverPage + 1)) === false) return;
       onPageSelect(0);
     }
   }
 </script>
 
-{#if loading}
-  <div class="grid" bind:clientWidth={gridWidth} style="min-height: {GRID_MIN_HEIGHT}px">
-    {#each { length: displayPageSize } as _, i (i)}
-      <div class="tile skeleton" style="animation-delay: {(i % columns) * 0.1}s"></div>
-    {/each}
+<div class="rows" style="min-height: {rowsHeight}px">
+  <div class="grid" style="--cols: {columns}">
+    {#if loading}
+      {#each { length: displayPageSize } as _, i (i)}
+        <div class="tile skeleton" style="animation-delay: {(i % columns) * 0.1}s"></div>
+      {/each}
+    {:else}
+      {#each pageMatches as match, i (match.partition + '/' + match.filename) }
+        {@const tile = thumbnailTile(match)}
+        <button
+          class="tile"
+          onclick={() => onSelect(localPage * displayPageSize + i)}
+          aria-label={tileDescription(match)}
+          title={tileTitle(match)}
+        >
+          {#if tile}
+            <!--
+              The thumbnail is one cell of an AVIF sprite of `cols` columns.
+              Scale the sprite to cols × the tile width, then shift it so the
+              cell (col, row) sits at the tile's top-left. Percent margins are
+              relative to the tile width, which equals its height (square tile),
+              so the vertical offset is right too.
+            -->
+            <img
+              src={tile.url}
+              alt=""
+              style="
+                width: {tile.cols * 100}%;
+                max-width: none;
+                height: auto;
+                max-height: none;
+                margin-left: -{tile.col * 100}%;
+                margin-top: -{tile.row * 100}%;
+              "
+            />
+          {:else}
+            <span class="label">{match.filename}</span>
+          {/if}
+          {#if match.mediaType === 'video'}
+            <span class="video-badge" aria-hidden="true">
+              <svg viewBox="0 0 10 10" width="9" height="9" fill="currentColor">
+                <path d="M2 1l7 4-7 4z" />
+              </svg>
+              {#if match.durationSeconds != null}{formatDuration(match.durationSeconds)}{/if}
+            </span>
+          {/if}
+        </button>
+      {/each}
+    {/if}
   </div>
-{:else}
-
-<!-- Always rendered so height stays constant; invisible when single-page -->
-<div class="nav nav-top" aria-hidden={displayPageTotal <= 1} class:nav-hidden={displayPageTotal <= 1}>
-  <button disabled={absolutePage === 0} onclick={prevPage}>{m.grid_previous()}</button>
-  <span>{absolutePage + 1} / {displayPageTotal}</span>
-  <button disabled={absolutePage === displayPageTotal - 1} onclick={nextPage}>{m.grid_next()}</button>
 </div>
 
-<div class="grid" bind:clientWidth={gridWidth} style="min-height: {GRID_MIN_HEIGHT}px">
-  {#each pageMatches as match, i (match.partition + '/' + match.filename) }
-    {@const tile = thumbnailTile(match)}
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <div
-      role="button"
-      tabindex="0"
-      class="tile"
-      onclick={() => onSelect(localPage * displayPageSize + i)}
-      title={tileTitle(match)}
-    >
-      {#if tile}
-        <!--
-          Scale the full AVIF grid to cols×DISPLAY_SIZE wide, then shift it so
-          the target tile (col, row) appears at the top-left of the 160×160 clip.
-        -->
-        <img
-          src={tile.url}
-          alt={match.filename}
-          style="
-            width: {tile.cols * DISPLAY_SIZE}px;
-            max-width: none;
-            height: auto;
-            max-height: none;
-            margin-left: -{tile.col * DISPLAY_SIZE}px;
-            margin-top: -{tile.row * DISPLAY_SIZE}px;
-            display: block;
-          "
-        />
-      {:else}
-        <span class="label">{match.filename}</span>
-      {/if}
-      {#if match.mediaType === 'video'}
-        <!-- Play-icon overlay marks video cover frames (OEC-39 §4). -->
-        <span class="play-badge" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-            <path d="M8 5v14l11-7z" />
-          </svg>
-        </span>
-      {/if}
-    </div>
-  {/each}
-</div>
-
-<!-- Always rendered so height stays constant; invisible when single-page -->
-<div class="nav nav-bottom" aria-hidden={displayPageTotal <= 1} class:nav-hidden={displayPageTotal <= 1}>
-  <button disabled={absolutePage === 0} onclick={prevPage}>{m.grid_previous()}</button>
-  <span>{absolutePage + 1} / {displayPageTotal}</span>
-  <button disabled={absolutePage === displayPageTotal - 1} onclick={nextPage}>{m.grid_next()}</button>
-</div>
-
-{/if}
+<Pager
+  label={loading ? '' : m.pager_page_range({ first: range.first, last: range.last, total: grandTotal })}
+  previousLabel={m.pager_previous_page()}
+  nextLabel={m.pager_next_page()}
+  hasPrevious={!loading && absolutePage > 0}
+  hasNext={!loading && absolutePage < displayPageTotal - 1}
+  onPrevious={prevPage}
+  onNext={nextPage}
+  hidden={loading || displayPageTotal <= 1}
+  {error}
+/>
 
 <style>
+  /* Takes the height between toolbar and footer; spare pixels (full screen)
+     stay below the rows. No vertical centering. */
+  .rows {
+    flex: 1 0 auto;
+  }
+
   .grid {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    padding: 1rem;
-    align-content: flex-start;
-    justify-content: center;
-    overflow-y: auto;
+    display: grid;
+    grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+    gap: 2px;
+    align-content: start;
   }
-
-  .nav {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 1rem;
-    padding: 0.5rem 1rem;
-    background: var(--color-background-secondary);
-    font-size: 0.85rem;
-    color: var(--color-text-secondary);
-  }
-
-  .nav-top { border-bottom: var(--border-width-regular, 0.5px) solid var(--color-border-primary); }
-  .nav-bottom { border-top: var(--border-width-regular, 0.5px) solid var(--color-border-primary); }
-
-  .nav-hidden { visibility: hidden; pointer-events: none; }
-
-  .nav button {
-    background: var(--color-background-tertiary);
-    color: var(--color-text-primary);
-    border: var(--border-width-regular, 0.5px) solid var(--color-border-primary);
-    border-radius: var(--border-radius-xs, 4px);
-    padding: 0.25rem 0.75rem;
-    cursor: pointer;
-    font-size: 0.85rem;
-    font-family: var(--font-sans, system-ui, sans-serif);
-  }
-
-  .nav button:hover:not(:disabled) { background: var(--color-background-primary); }
-  .nav button:disabled { opacity: 0.35; cursor: default; }
 
   .tile {
-    width: 160px;
-    height: 160px;
+    position: relative;
+    aspect-ratio: 1;
+    padding: 0;
+    border: 0;
     overflow: hidden;
     cursor: pointer;
     border-radius: var(--border-radius-xs, 4px);
     background: var(--color-background-secondary);
-    flex-shrink: 0;
-    position: relative;
+    color: inherit;
+    font: inherit;
+  }
+
+  .tile:focus-visible {
+    outline: 3px solid var(--color-ring-primary);
+    outline-offset: -3px;
+  }
+
+  /* Positioned at the top-left so the button's own content centering does not
+     move the sprite. */
+  .tile img {
+    position: absolute;
+    top: 0;
+    left: 0;
+    display: block;
   }
 
   @keyframes shimmer {
@@ -227,20 +239,26 @@
     cursor: default;
   }
 
-  /* Play badge — centered over a video's cover-frame tile. */
-  .play-badge {
+  @media (prefers-reduced-motion: reduce) {
+    .skeleton { animation: none; }
+  }
+
+  /* Video badge: play icon and duration on a flat dark fill (no blur, which
+     costs too much on a page of tiles). */
+  .video-badge {
     position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
+    right: 4px;
+    bottom: 4px;
     display: flex;
     align-items: center;
-    justify-content: center;
-    width: 2.4rem;
-    height: 2.4rem;
-    border-radius: 50%;
-    background: rgba(0, 0, 0, 0.5);
+    gap: 3px;
+    padding: 2px 6px 2px 5px;
+    border-radius: var(--border-radius-full, 9999px);
+    background: rgba(20, 20, 19, 0.62);
     color: #fff;
+    font-size: var(--font-text-xs-size, 12px);
+    line-height: var(--font-text-xs-line-height, 1.4);
+    font-variant-numeric: tabular-nums;
     pointer-events: none;
   }
 
@@ -250,7 +268,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 0.7rem;
+    font-size: var(--font-text-xs-size, 12px);
     color: var(--color-text-tertiary);
     text-align: center;
     padding: 0.5rem;

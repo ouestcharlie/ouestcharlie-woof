@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import App from './App.svelte';
+import { inlineGalleryHeight } from './lib/layout.js';
 
 // Stub the MCP Apps SDK — not available in jsdom. Instances are captured and
 // connect() resolves so tests can drive the tool-result / host-context paths
@@ -75,9 +76,9 @@ function setUrlNoParams() {
   });
 }
 
-// jsdom displayPageSize: columns=1 (clientWidth=0), ROWS=3 → 3 tiles per local page.
-// test-setup.js mocks clientWidth=652 → 4 cols × 3 rows = 12 tiles per display page.
-const JSDOM_PAGE_SIZE = 12;
+// test-setup.js mocks clientWidth = 652 → 5 columns × 3 rows = 15 tiles per display page.
+const JSDOM_PAGE_SIZE = 15;
+const JSDOM_WIDTH = 652;
 
 // -----------------------------------------------------------------------
 
@@ -85,7 +86,7 @@ describe('App — initial session load via URL token', () => {
   beforeEach(() => setUrlToken('tok1'));
   afterEach(() => vi.restoreAllMocks());
 
-  it('renders item count from pageMap totalCount after session loads', async () => {
+  it('shows the item range and pageMap total in the pager after session loads', async () => {
     const session = makeSession({
       matches: makeMatches(3),
       pageMap: [{ pageSize: 500, pageCount: 2, totalCount: 600 }],
@@ -93,24 +94,56 @@ describe('App — initial session load via URL token', () => {
     global.fetch = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(session) });
 
     const { getByText } = render(App);
-    await waitFor(() => expect(getByText('600 items')).toBeTruthy());
+    await waitFor(() => expect(getByText('1–3 of 600')).toBeTruthy());
     expect(global.fetch).toHaveBeenCalledWith('http://localhost/gallery/tok1/results');
   });
 
-  it('shows error message when session fetch fails', async () => {
+  it('has no status bar', async () => {
+    const session = makeSession({ matches: makeMatches(3) });
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(session) });
+
+    const { container, getByText } = render(App);
+    await waitFor(() => expect(getByText('1–3 of 3')).toBeTruthy());
+    expect(container.querySelector('.status')).toBeNull();
+  });
+
+  it('shows the error in the footer when session fetch fails', async () => {
     global.fetch = vi.fn().mockResolvedValue({ ok: false, statusText: 'Not Found' });
 
-    const { getByText } = render(App);
-    await waitFor(() => expect(getByText(/Error/)).toBeTruthy());
+    const { getByRole } = render(App);
+    await waitFor(() => expect(getByRole('status')).toHaveTextContent(/Error/));
+    expect(getByRole('status').closest('footer')).not.toBeNull();
   });
 
   it('shows default title before querySummary is provided via MCP', async () => {
-    // The URL-token path does not supply querySummary; the header falls back to 'OuEstCharlie'.
+    // The URL-token path does not supply querySummary; the toolbar falls back to 'OuEstCharlie'.
     const session = makeSession({ matches: makeMatches(1) });
     global.fetch = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(session) });
 
     const { getByText } = render(App);
     await waitFor(() => expect(getByText('OuEstCharlie')).toBeTruthy());
+  });
+});
+
+// -----------------------------------------------------------------------
+
+describe('App — view switcher', () => {
+  beforeEach(() => setUrlToken('vtok'));
+  afterEach(() => vi.restoreAllMocks());
+
+  it('is always shown, with the current view pressed', async () => {
+    const session = makeSession({ matches: makeMatches(3) });
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(session) });
+
+    const { getByRole, getByLabelText } = render(App);
+    await waitFor(() => expect(getByRole('group', { name: 'View' })).toBeTruthy());
+    expect(getByLabelText('Grid')).toHaveAttribute('aria-pressed', 'true');
+    expect(getByLabelText('Preview')).toHaveAttribute('aria-pressed', 'false');
+
+    await waitFor(() => expect(getByLabelText('Preview')).toBeEnabled());
+    await fireEvent.click(getByLabelText('Preview'));
+    expect(getByLabelText('Grid')).toHaveAttribute('aria-pressed', 'false');
+    expect(getByLabelText('Preview')).toHaveAttribute('aria-pressed', 'true');
   });
 });
 
@@ -130,16 +163,15 @@ describe('App — server page navigation', () => {
       .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(session) }) // initial
       .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(page1) });   // page/1
 
-    const { getAllByText } = render(App);
-    // Wait for the gallery to finish loading.
-    await waitFor(() => expect(getAllByText(/Next/).length).toBeGreaterThan(0));
-
-    const nextBtn = getAllByText(/Next/)[0].closest('button');
-    await fireEvent.click(nextBtn);
+    const { getByLabelText } = render(App);
+    await waitFor(() => expect(getByLabelText('Next page')).toBeEnabled());
+    await fireEvent.click(getByLabelText('Next page'));
 
     await waitFor(() =>
       expect(global.fetch).toHaveBeenCalledWith('http://localhost/gallery/tok2/results/page/1'),
     );
+    // Server page 1 starts at item 501.
+    await waitFor(() => expect(getByLabelText('Previous page')).toBeEnabled());
   });
 
   it('fetches previous server page after navigating forward to server page 1', async () => {
@@ -153,49 +185,66 @@ describe('App — server page navigation', () => {
       .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(page1) })   // /page/1
       .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(page0) });  // /page/0
 
-    const { getAllByText } = render(App);
-    await waitFor(() => expect(getAllByText(/Next/).length).toBeGreaterThan(0));
+    const { getByLabelText } = render(App);
+    await waitFor(() => expect(getByLabelText('Next page')).toBeEnabled());
 
     // Navigate forward to server page 1.
-    await fireEvent.click(getAllByText(/Next/)[0].closest('button'));
+    await fireEvent.click(getByLabelText('Next page'));
     await waitFor(() =>
       expect(global.fetch).toHaveBeenCalledWith('http://localhost/gallery/tok2/results/page/1'),
     );
 
     // Now on server page 1, localPage 0 — Previous should fetch server page 0.
-    await fireEvent.click(getAllByText(/Previous/)[0].closest('button'));
+    await waitFor(() => expect(getByLabelText('Previous page')).toBeEnabled());
+    await fireEvent.click(getByLabelText('Previous page'));
     await waitFor(() =>
       expect(global.fetch).toHaveBeenCalledWith('http://localhost/gallery/tok2/results/page/0'),
     );
   });
 
   it('does not fetch a server page when navigating within the same server page', async () => {
-    // 25 matches = 3 local pages (ceil(25/12)), all within one server page.
-    const session = makeSession({ matches: makeMatches(25) }); // default pageMap: 1 server page
+    // 40 matches = 3 local pages (ceil(40/15)), all within one server page.
+    const session = makeSession({ matches: makeMatches(40) }); // default pageMap: 1 server page
     global.fetch = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(session) });
 
-    const { getAllByText } = render(App);
-    await waitFor(() => expect(getAllByText(/Next/).length).toBeGreaterThan(0));
+    const { getByLabelText, getByText } = render(App);
+    await waitFor(() => expect(getByLabelText('Next page')).toBeEnabled());
+    await fireEvent.click(getByLabelText('Next page'));
 
-    const nextBtn = getAllByText(/Next/)[0].closest('button');
-    await fireEvent.click(nextBtn);
-
+    await waitFor(() => expect(getByText('16–30 of 40')).toBeTruthy());
     // Only the initial session fetch should have been made — no /page/ call.
     expect(global.fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('shows error in status bar when server page fetch fails', async () => {
+  it('shows the error in the footer when a server page fetch fails, until the next load', async () => {
     const pm = [{ pageSize: 500, pageCount: 2, totalCount: 600 }];
     const session = makeSession({ matches: makeMatches(JSDOM_PAGE_SIZE), pageMap: pm });
+    const page1 = makeSession({ matches: makeMatches(JSDOM_PAGE_SIZE), pageMap: pm });
     global.fetch = vi.fn()
       .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(session) })
-      .mockResolvedValueOnce({ ok: false, statusText: 'Internal Server Error' });
+      .mockResolvedValueOnce({ ok: false, statusText: 'Internal Server Error' })
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(page1) });
 
-    const { getAllByText, getByText } = render(App);
-    await waitFor(() => expect(getAllByText(/Next/).length).toBeGreaterThan(0));
+    const { getByLabelText, getAllByRole, queryByRole, queryByLabelText } = render(App);
+    await waitFor(() => expect(getByLabelText('Next page')).toBeEnabled());
 
-    await fireEvent.click(getAllByText(/Next/)[0].closest('button'));
-    await waitFor(() => expect(getByText(/Error loading page/)).toBeTruthy());
+    await fireEvent.click(getByLabelText('Next page'));
+    // Shown in the grid footer (and in the hidden Preview's footer).
+    await waitFor(() => expect(getAllByRole('status')[0]).toHaveTextContent(/Error loading page/));
+    expect(getAllByRole('status')[0].closest('footer')).not.toBeNull();
+    expect(queryByLabelText('Next page')).toBeNull();
+
+    // Preview steps across the page too: Next at its last item fetches page 1,
+    // which now succeeds and clears the error.
+    await fireEvent.click(getByLabelText('Preview'));
+    for (let i = 0; i < JSDOM_PAGE_SIZE; i++) {
+      await fireEvent.keyDown(window, { key: 'ArrowRight' });
+    }
+    await waitFor(() =>
+      expect(global.fetch).toHaveBeenCalledWith('http://localhost/gallery/tok2/results/page/1'),
+    );
+    await waitFor(() => expect(queryByRole('status')).toBeNull());
+    await waitFor(() => expect(getByLabelText('Next photo')).toBeTruthy());
   });
 });
 
@@ -236,23 +285,23 @@ describe('App — MCP tool-result path', () => {
     });
 
     await waitFor(() => expect(getByText('sunsets')).toBeTruthy());
-    await waitFor(() => expect(getByText('3 items')).toBeTruthy());
+    await waitFor(() => expect(getByText('1–3 of 3')).toBeTruthy());
     expect(global.fetch).toHaveBeenCalledWith('http://localhost/gallery/gtok/results');
   });
 
-  it('surfaces a gallery load failure in the status bar', async () => {
+  it('surfaces a gallery load failure in the footer', async () => {
     global.fetch = vi.fn().mockResolvedValue({ ok: false, statusText: 'Forbidden' });
 
-    const { getByText } = render(App);
+    const { getByRole } = render(App);
     toolResult({ type: 'gallery', token: 'gtok', querySummary: 'x', serverUrls: ['http://localhost'] });
 
-    await waitFor(() => expect(getByText(/Error loading gallery/)).toBeTruthy());
+    await waitFor(() => expect(getByRole('status')).toHaveTextContent(/Error loading gallery/));
   });
 });
 
 // -----------------------------------------------------------------------
 
-describe('App — fullscreen control', () => {
+describe('App — fullscreen', () => {
   beforeEach(() => {
     setUrlToken('fstok');
     mcpInstances.length = 0;
@@ -260,17 +309,15 @@ describe('App — fullscreen control', () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it('shows a fullscreen button and requests fullscreen when the host allows it', async () => {
-    // connect() reads this on resolve → canFullscreen true, isFullscreen false.
+  it('draws no full-screen button, even when the host allows full screen', async () => {
     mcpState.hostContext = { availableDisplayModes: ['inline', 'fullscreen'], displayMode: 'inline' };
     const session = makeSession({ matches: makeMatches(1) });
     global.fetch = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(session) });
 
-    const { getByTitle } = render(App);
-    const btn = await waitFor(() => getByTitle('Full screen'));
-    await fireEvent.click(btn);
-
-    expect(lastMcp().requestDisplayMode).toHaveBeenCalledWith({ mode: 'fullscreen' });
+    const { getByLabelText, queryByTitle, queryByLabelText } = render(App);
+    await waitFor(() => expect(getByLabelText('Grid')).toBeTruthy());
+    expect(queryByTitle(/full screen/i)).toBeNull();
+    expect(queryByLabelText(/full screen/i)).toBeNull();
   });
 
   it('exits fullscreen on Escape when already fullscreen', async () => {
@@ -279,9 +326,112 @@ describe('App — fullscreen control', () => {
     global.fetch = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(session) });
 
     const { getByText } = render(App);
-    await waitFor(() => expect(getByText('1 item')).toBeTruthy());
+    await waitFor(() => expect(getByText('1 of 1')).toBeTruthy());
 
     await fireEvent.keyDown(window, { key: 'Escape' });
     expect(lastMcp().requestDisplayMode).toHaveBeenCalledWith({ mode: 'inline' });
+  });
+});
+
+// -----------------------------------------------------------------------
+
+describe('App — inline height and safe area', () => {
+  beforeEach(() => {
+    setUrlToken('htok');
+    mcpInstances.length = 0;
+    mcpState.hostContext = {};
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('reports a height computed from the width', async () => {
+    const session = makeSession({ matches: makeMatches(3) });
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(session) });
+
+    render(App);
+    await waitFor(() =>
+      expect(lastMcp().sendSizeChanged).toHaveBeenCalledWith({
+        height: inlineGalleryHeight(JSDOM_WIDTH, { top: 0, bottom: 0 }),
+      }),
+    );
+  });
+
+  it('applies the host insets as root padding and adds them to the reported height', async () => {
+    const insets = { top: 10, right: 6, bottom: 30, left: 8 };
+    mcpState.hostContext = { safeAreaInsets: insets };
+    const session = makeSession({ matches: makeMatches(3) });
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(session) });
+
+    const { container } = render(App);
+    const app = container.querySelector('.app');
+    await waitFor(() => expect(app.style.getPropertyValue('--safe-bottom')).toBe('30px'));
+    expect(app.style.getPropertyValue('--safe-top')).toBe('10px');
+    expect(app.style.getPropertyValue('--safe-left')).toBe('8px');
+    expect(app.style.getPropertyValue('--safe-right')).toBe('6px');
+    expect(app.classList.contains('gallery')).toBe(true);
+
+    // The grid is measured inside the left/right insets.
+    await waitFor(() =>
+      expect(lastMcp().sendSizeChanged).toHaveBeenLastCalledWith({
+        height: inlineGalleryHeight(JSDOM_WIDTH - 8 - 6, insets),
+      }),
+    );
+  });
+
+  it('grows the height for a portrait in Preview and never shrinks it back', async () => {
+    const landscape = { width: 3000, height: 1000 };
+    const portrait = { width: 1000, height: 1250 };
+    const matches = [
+      { ...makeMatch(0), ...landscape },
+      { ...makeMatch(1), ...portrait },
+      { ...makeMatch(2), ...landscape },
+    ];
+    const session = makeSession({ matches });
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(session) });
+    const none = { top: 0, bottom: 0 };
+    const grown = inlineGalleryHeight(JSDOM_WIDTH, none, 1250 / 1000);
+    expect(grown).toBeGreaterThan(inlineGalleryHeight(JSDOM_WIDTH, none));
+
+    const { getByLabelText, container } = render(App);
+    await waitFor(() => expect(getByLabelText('Preview')).toBeEnabled());
+    // The panorama first item fits the grid height: no growth.
+    await fireEvent.click(getByLabelText('Preview'));
+    await waitFor(() =>
+      expect(lastMcp().sendSizeChanged).toHaveBeenLastCalledWith({
+        height: inlineGalleryHeight(JSDOM_WIDTH, none),
+      }),
+    );
+
+    await fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await waitFor(() =>
+      expect(lastMcp().sendSizeChanged).toHaveBeenLastCalledWith({ height: grown }),
+    );
+    const calls = lastMcp().sendSizeChanged.mock.calls.length;
+
+    // Back to a panorama, then to the grid: the height stays.
+    await fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await fireEvent.click(getByLabelText('Grid'));
+    expect(lastMcp().sendSizeChanged.mock.calls.length).toBe(calls);
+
+    // Preview stage and grid rows share the grown stage height.
+    const stage = grown - 64 - 64;
+    const viewer = container.querySelector('.viewer');
+    const rows = container.querySelector('.rows');
+    expect(Math.abs(parseFloat(viewer.style.height) - stage)).toBeLessThanOrEqual(1);
+    expect(Math.abs(parseFloat(rows.style.minHeight) - stage)).toBeLessThanOrEqual(1);
+  });
+
+  it('notifies the host only when the height changes', async () => {
+    const session = makeSession({ matches: makeMatches(40) });
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(session) });
+
+    const { getByLabelText, getByText } = render(App);
+    await waitFor(() => expect(getByLabelText('Next page')).toBeEnabled());
+    await waitFor(() => expect(lastMcp().sendSizeChanged).toHaveBeenCalled());
+    const calls = lastMcp().sendSizeChanged.mock.calls.length;
+
+    await fireEvent.click(getByLabelText('Next page'));
+    await waitFor(() => expect(getByText('16–30 of 40')).toBeTruthy());
+    expect(lastMcp().sendSizeChanged.mock.calls.length).toBe(calls);
   });
 });

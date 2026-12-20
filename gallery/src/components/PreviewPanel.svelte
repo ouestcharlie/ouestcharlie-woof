@@ -16,6 +16,9 @@
     tagLeaf,
     groupTagPaths,
   } from '../lib/format.js';
+  import { itemOffset } from '../lib/pagination.js';
+  import { fitBox, displayedAspectRatio } from '../lib/layout.js';
+  import Pager from './Pager.svelte';
 
   /**
    * @type {{
@@ -25,11 +28,30 @@
    *   previewUrl: (match: any) => string | null,
    *   videoUrl?: (match: any) => string | null,
    *   active?: boolean,
-   *   isFullscreen?: boolean,
-   *   inlineMaxHeight?: number,
+   *   stageWidth?: number,
+   *   stageHeight?: number,
+   *   onShownRatio?: (ratio: number) => void,
+   *   serverPage?: number,
+   *   pageMap?: Array<{pageSize: number, pageCount: number, totalCount: number}> | null,
+   *   onFetchServerPage?: ((page: number) => Promise<boolean | void>) | null,
+   *   error?: string | null,
    * }}
    */
-  let { matches, selectedIndex, onNavigate, previewUrl, videoUrl = () => null, active = true, isFullscreen = false, inlineMaxHeight = 520 } = $props();
+  let {
+    matches,
+    selectedIndex,
+    onNavigate,
+    previewUrl,
+    videoUrl = () => null,
+    active = true,
+    stageWidth = 0,
+    stageHeight = 0,
+    onShownRatio = () => {},
+    serverPage = 0,
+    pageMap = null,
+    onFetchServerPage = null,
+    error = null,
+  } = $props();
 
   let match = $derived(matches[selectedIndex]);
   let isVideo = $derived(match?.mediaType === 'video');
@@ -47,6 +69,8 @@
   // shownUrl: the last fully-loaded URL, kept visible while the next image loads.
   // jpegUrl becomes shownUrl only once the img fires onload, avoiding flicker.
   let shownUrl = $state(null);
+  // Displayed width ÷ height of the image in shownUrl, from its decoded size.
+  let shownRatio = $state(null);
   let previewLoaded = $state(false);
   // showSpinner is delayed so it only appears if loading takes more than ~300ms.
   let showSpinner = $state(false);
@@ -59,15 +83,60 @@
     spinnerTimer = setTimeout(() => { if (!previewLoaded) showSpinner = true; }, 300);
   });
 
-  // aspect-ratio driven by the item's natural dimensions.
-  // CSS max-width/max-height on .preview-container handle clamping to the viewer bounds,
-  // so no JS measurement is needed and the layout reflows automatically on any size change.
-  let aspectRatio = $derived(
-    match?.width && match?.height ? match.width / match.height : 1
-  );
+  // Displayed width ÷ height of the video, from its decoded size (the browser
+  // applies the container's rotation); null until its metadata has loaded.
+  let videoRatio = $state(null);
+  $effect(() => {
+    videoSrc;
+    videoRatio = null;
+  });
 
-  let hasPrev = $derived(selectedIndex > 0);
-  let hasNext = $derived(selectedIndex < matches.length - 1);
+  /** Width ÷ height of a decoded image or video, or null when not known. */
+  function decodedRatio(w, h) {
+    return w > 0 && h > 0 ? w / h : null;
+  }
+
+  function onImageLoad(e) {
+    previewLoaded = true;
+    showSpinner = false;
+    shownUrl = jpegUrl;
+    shownRatio = decodedRatio(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight);
+    if (shownRatio) onShownRatio(shownRatio);
+  }
+
+  function onVideoMetadata(e) {
+    videoRatio = decodedRatio(e.currentTarget.videoWidth, e.currentTarget.videoHeight);
+    if (videoRatio) onShownRatio(videoRatio);
+  }
+
+  // The stage (viewer) has an explicit px size from App, whatever the item:
+  // the footer pager does not move when stepping between items of different
+  // shapes. The item box is the largest of its aspect ratio that fits.
+  //
+  // The ratio is the one of what is on screen: the decoded image (or video)
+  // once loaded, so the box, and the caption at its top, always match the
+  // picture even when the item's width/height metadata is stale (e.g. EXIF
+  // size tags not updated after a crop). The metadata is the first guess,
+  // before anything is decoded. While the next photo loads, the previous one
+  // stays on screen and so does its box; both switch when the new one fades in.
+  let metadataRatio = $derived(displayedAspectRatio(match) ?? 1);
+  let aspectRatio = $derived(
+    (isVideo ? videoRatio : shownUrl ? shownRatio : null) ?? metadataRatio,
+  );
+  let box = $derived(fitBox(stageWidth, stageHeight, aspectRatio));
+
+  // Stepping crosses server pages: past the last item of a loaded page, Next
+  // fetches the following page; before its first item, Previous fetches the
+  // page before. Without a pageMap only the loaded page is reachable.
+  let serverPageTotal = $derived(pageMap ? pageMap.reduce((s, e) => s + e.pageCount, 0) : 1);
+  let grandTotal = $derived(pageMap ? pageMap.reduce((s, e) => s + e.totalCount, 0) : matches.length);
+  let position = $derived((pageMap ? itemOffset(pageMap, serverPage) : 0) + selectedIndex + 1);
+  let canFetch = $derived(!!onFetchServerPage);
+
+  let hasPrev = $derived(selectedIndex > 0 || (canFetch && serverPage > 0));
+  let hasNext = $derived(
+    selectedIndex < matches.length - 1 || (canFetch && serverPage < serverPageTotal - 1),
+  );
 
   // Pause any playing video before leaving it, otherwise audio keeps playing
   // off-screen after navigation.
@@ -82,8 +151,28 @@
     else videoEl.pause();
   });
 
-  function prev() { if (hasPrev) { pauseVideo(); onNavigate(selectedIndex - 1); } }
-  function next() { if (hasNext) { pauseVideo(); onNavigate(selectedIndex + 1); } }
+  async function prev() {
+    if (!hasPrev) return;
+    pauseVideo();
+    if (selectedIndex > 0) {
+      onNavigate(selectedIndex - 1);
+    } else {
+      if ((await onFetchServerPage(serverPage - 1)) === false) return;
+      // Reads the newly loaded page's length.
+      onNavigate(matches.length - 1);
+    }
+  }
+
+  async function next() {
+    if (!hasNext) return;
+    pauseVideo();
+    if (selectedIndex < matches.length - 1) {
+      onNavigate(selectedIndex + 1);
+    } else {
+      if ((await onFetchServerPage(serverPage + 1)) === false) return;
+      onNavigate(0);
+    }
+  }
 
   // The panel is kept mounted while hidden (to preserve image load state), so
   // ignore arrow keys unless the preview is the active view — otherwise grid
@@ -113,8 +202,9 @@
 </script>
 
 <div class="panel">
-  <div class="viewer">
-    <div class="preview-container" class:fullscreen={isFullscreen} style="aspect-ratio: {aspectRatio}; --inline-max: {inlineMaxHeight}px;">
+  <div class="viewer" style="height: {stageHeight}px">
+    {#if match}
+    <div class="preview-container" style="width: {box.width}px; height: {box.height}px">
       {#if isVideo}
         <!--
           Video: <video> with the cover-frame JPEG as poster so the panel shows
@@ -129,6 +219,7 @@
           poster={jpegUrl}
           controls
           preload="metadata"
+          onloadedmetadata={onVideoMetadata}
         ></video>
       {:else}
         <!-- Previous image stays visible underneath while the next one loads. -->
@@ -147,7 +238,7 @@
             src={jpegUrl}
             class="preview-img incoming"
             class:loaded={previewLoaded}
-            onload={() => { previewLoaded = true; showSpinner = false; shownUrl = jpegUrl; }}
+            onload={onImageLoad}
             alt={match.filename}
           />
         {/if}
@@ -158,9 +249,6 @@
           </div>
         {/if}
       {/if}
-
-      <button class="nav prev" onclick={prev} disabled={!hasPrev}>‹</button>
-      <button class="nav next" onclick={next} disabled={!hasNext}>›</button>
 
       <!-- Info toggle for the details side panel. Hidden while the panel is
            open (the panel has its own close button) so it doesn't overlap the
@@ -307,7 +395,18 @@
         </aside>
       {/if}
     </div>
+    {/if}
   </div>
+  <Pager
+    label={m.pager_item_position({ n: position, total: grandTotal })}
+    previousLabel={m.pager_previous_photo()}
+    nextLabel={m.pager_next_photo()}
+    hasPrevious={hasPrev}
+    hasNext={hasNext}
+    onPrevious={prev}
+    onNext={next}
+    {error}
+  />
 </div>
 
 <style>
@@ -316,13 +415,15 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
   }
 
+  /* Explicit px height (inline style, from App): the height chain is
+     indefinite in the MCP iframe, and a height taken from the item would move
+     the footer pager at every step. No dvh: it would feed back into the
+     reported inline height. */
   .viewer {
     display: flex;
-    flex: 1;
-    min-height: 0;
+    flex: none;
     overflow: hidden;
     align-items: center;
     justify-content: center;
@@ -334,23 +435,8 @@
     border-radius: var(--border-radius-xs, 4px);
     flex-shrink: 0;
     background: var(--color-background-secondary);
-    /* Width-driven sizing is load-bearing: the top-down height:100% chain is
-       indefinite in the MCP iframe, so width:100% + aspect-ratio is what gives
-       the container (and the whole panel) a non-zero height, bottom-up. The
-       height therefore needs a max cap so a tall portrait does not overflow. */
-    width: 100%;
-    max-width: 100%;
-    /* Inline (chat-flow): a FIXED px cap (--inline-max, from App's
-       INLINE_PREVIEW_MAX = iframe height minus header+status chrome). dvh here
-       would track the auto-resizing iframe and feed back into an infinite reflow,
-       so the cap must be decoupled from the iframe height. */
-    max-height: var(--inline-max, 520px);
-  }
-
-  /* Fullscreen: the iframe viewport is the fixed screen, so dvh is stable and
-     lets the image use the full height (minus header + status chrome). */
-  .preview-container.fullscreen {
-    max-height: calc(100dvh - 5rem);
+    /* Width and height: inline style, the largest box of the item's aspect
+       ratio that fits the stage (fitBox). */
   }
 
   .preview-img {
@@ -406,41 +492,7 @@
     to { transform: rotate(360deg); }
   }
 
-  /* Nav arrows overlay the image — keep semi-transparent black regardless of theme.
-     Centered as a fixed-height band (not full height) so they clear the video
-     controls at the bottom and the caption at the top. */
-  .nav {
-    position: absolute;
-    top: 50%;
-    transform: translateY(-50%);
-    height: 40%;
-    width: 3rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(0, 0, 0, 0.25);
-    border: none;
-    color: #fff;
-    font-size: 2rem;
-    line-height: 1;
-    cursor: pointer;
-    transition: background 0.15s;
-    z-index: 1;
-  }
-
-  .nav.prev { left: 0; border-radius: 0 var(--border-radius-xs, 4px) var(--border-radius-xs, 4px) 0; }
-  .nav.next { right: 0; border-radius: var(--border-radius-xs, 4px) 0 0 var(--border-radius-xs, 4px); }
-
-  .nav:hover:not(:disabled) {
-    background: rgba(0, 0, 0, 0.45);
-  }
-
-  .nav:disabled {
-    opacity: 0.15;
-    cursor: default;
-  }
-
-  /* Info toggle — overlays the top-right corner, above nav arrows. */
+  /* Info toggle — overlays the top-right corner. */
   .info-toggle {
     position: absolute;
     top: 0.5rem;

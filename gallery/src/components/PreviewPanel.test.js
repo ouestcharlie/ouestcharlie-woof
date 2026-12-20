@@ -99,35 +99,191 @@ describe('PreviewPanel — loading placeholder / swap', () => {
   });
 });
 
-describe('PreviewPanel — navigation buttons', () => {
-  it('disables prev on first photo', () => {
-    const { container } = render(PreviewPanel, makeProps([MATCH, MATCH2], 0));
-    expect(container.querySelector('.nav.prev')).toBeDisabled();
-  });
-
-  it('disables next on last photo', () => {
-    const { container } = render(PreviewPanel, makeProps([MATCH, MATCH2], 1));
-    expect(container.querySelector('.nav.next')).toBeDisabled();
-  });
-
-  it('calls onNavigate(-1) when prev is clicked', async () => {
-    const onNavigate = vi.fn();
+describe('PreviewPanel — stage', () => {
+  it('keeps the stage height whatever the item, and fits the item box in it', () => {
+    const panorama = { ...MATCH, width: 6000, height: 2000 };
     const { container } = render(PreviewPanel, {
+      props: { ...makeProps([panorama]), stageWidth: 600, stageHeight: 400 },
+    });
+    expect(container.querySelector('.viewer').style.height).toBe('400px');
+    // 3:1 panorama: full width, centered in the stage.
+    const box = container.querySelector('.preview-container');
+    expect(box.style.width).toBe('600px');
+    expect(box.style.height).toBe('200px');
+  });
+
+  it('sizes a rotated phone portrait from its displayed aspect ratio', () => {
+    // Stored landscape with EXIF orientation 6: displayed as a 3:4 portrait.
+    const rotated = { ...MATCH, orientation: 6 };
+    const { container } = render(PreviewPanel, {
+      props: { ...makeProps([rotated]), stageWidth: 600, stageHeight: 400 },
+    });
+    const box = container.querySelector('.preview-container');
+    expect(box.style.height).toBe('400px');
+    expect(box.style.width).toBe('300px');
+  });
+});
+
+describe('PreviewPanel — box from the decoded picture', () => {
+  /** Fire `load` on an <img> whose decoded size is w × h. */
+  async function loadAs(img, w, h) {
+    Object.defineProperty(img, 'naturalWidth', { value: w, configurable: true });
+    Object.defineProperty(img, 'naturalHeight', { value: h, configurable: true });
+    await fireEvent.load(img);
+  }
+
+  const stage = { stageWidth: 600, stageHeight: 400 };
+
+  it('uses the metadata before the image loads, then the decoded size', async () => {
+    // Stale metadata: 4000 × 3000 (4:3) for a picture that is 16:9.
+    const onShownRatio = vi.fn();
+    const { container, getByAltText } = render(PreviewPanel, {
+      props: { ...makeProps([MATCH]), ...stage, onShownRatio },
+    });
+    const box = container.querySelector('.preview-container');
+    expect(parseFloat(box.style.width)).toBeCloseTo(400 * (4 / 3), 6);
+    expect(parseFloat(box.style.height)).toBeCloseTo(400, 6);
+
+    await loadAs(getByAltText('IMG_001.jpg'), 1600, 900);
+    expect(parseFloat(box.style.width)).toBeCloseTo(600, 6);
+    expect(parseFloat(box.style.height)).toBeCloseTo(600 / (16 / 9), 6);
+    expect(onShownRatio).toHaveBeenCalledWith(16 / 9);
+  });
+
+  it('keeps the shown picture\'s box while the next one loads', async () => {
+    const props = { ...makeProps([MATCH, MATCH2]), ...stage };
+    const { container, getByAltText, rerender } = render(PreviewPanel, { props });
+    await loadAs(getByAltText('IMG_001.jpg'), 1600, 900);
+
+    await rerender({ ...props, selectedIndex: 1 });
+    const box = container.querySelector('.preview-container');
+    expect(parseFloat(box.style.height)).toBeCloseTo(600 / (16 / 9), 6);
+
+    // The next picture loads: its own decoded shape (a portrait here).
+    await loadAs(getByAltText('IMG_002.jpg'), 900, 1200);
+    expect(parseFloat(box.style.height)).toBeCloseTo(400, 6);
+    expect(parseFloat(box.style.width)).toBeCloseTo(300, 6);
+  });
+
+  it('sizes a video from its decoded size once its metadata loads', async () => {
+    // Metadata says 1920 × 1080; the decoded stream is a 9:16 portrait.
+    const { container } = render(PreviewPanel, {
+      props: { ...makeProps([VIDEO_MATCH]), ...stage },
+    });
+    const video = container.querySelector('video');
+    const box = container.querySelector('.preview-container');
+    expect(parseFloat(box.style.width)).toBeCloseTo(600, 6);
+
+    Object.defineProperty(video, 'videoWidth', { value: 1080, configurable: true });
+    Object.defineProperty(video, 'videoHeight', { value: 1920, configurable: true });
+    await fireEvent.loadedMetadata(video);
+    expect(parseFloat(box.style.height)).toBeCloseTo(400, 6);
+    expect(parseFloat(box.style.width)).toBeCloseTo(400 * (1080 / 1920), 6);
+  });
+});
+
+describe('PreviewPanel — footer pager', () => {
+  it('has no overlay arrows on the image', () => {
+    const { container } = render(PreviewPanel, makeProps([MATCH, MATCH2], 0));
+    expect(container.querySelector('.preview-container button.nav')).toBeNull();
+    expect(container.querySelectorAll('.preview-container button[aria-label^="Previous"]')).toHaveLength(0);
+  });
+
+  it('disables Previous photo on the first photo', () => {
+    const { getByLabelText } = render(PreviewPanel, makeProps([MATCH, MATCH2], 0));
+    expect(getByLabelText('Previous photo')).toBeDisabled();
+    expect(getByLabelText('Next photo')).toBeEnabled();
+  });
+
+  it('disables Next photo on the last photo', () => {
+    const { getByLabelText } = render(PreviewPanel, makeProps([MATCH, MATCH2], 1));
+    expect(getByLabelText('Next photo')).toBeDisabled();
+  });
+
+  it('calls onNavigate(-1) when Previous photo is clicked', async () => {
+    const onNavigate = vi.fn();
+    const { getByLabelText } = render(PreviewPanel, {
       ...makeProps([MATCH, MATCH2], 1),
       onNavigate,
     });
-    await fireEvent.click(container.querySelector('.nav.prev'));
+    await fireEvent.click(getByLabelText('Previous photo'));
     expect(onNavigate).toHaveBeenCalledWith(0);
   });
 
-  it('calls onNavigate(+1) when next is clicked', async () => {
+  it('calls onNavigate(+1) when Next photo is clicked', async () => {
     const onNavigate = vi.fn();
-    const { container } = render(PreviewPanel, {
+    const { getByLabelText } = render(PreviewPanel, {
       ...makeProps([MATCH, MATCH2], 0),
       onNavigate,
     });
-    await fireEvent.click(container.querySelector('.nav.next'));
+    await fireEvent.click(getByLabelText('Next photo'));
     expect(onNavigate).toHaveBeenCalledWith(1);
+  });
+
+  it('labels the absolute position across server pages', () => {
+    // Server page 1 starts after 500 items: item 1 of it is the 502nd.
+    const { getByText } = render(PreviewPanel, {
+      ...makeProps([MATCH, MATCH2], 1),
+      serverPage: 1,
+      pageMap: [{ pageSize: 500, pageCount: 2, totalCount: 502 }],
+    });
+    expect(getByText('502 of 502')).toHaveAttribute('aria-live', 'polite');
+  });
+
+  it('fetches the next server page at the last item and selects its first item', async () => {
+    const onNavigate = vi.fn();
+    const onFetchServerPage = vi.fn().mockResolvedValue(true);
+    const { getByLabelText } = render(PreviewPanel, {
+      ...makeProps([MATCH, MATCH2], 1),
+      onNavigate,
+      onFetchServerPage,
+      pageMap: [{ pageSize: 2, pageCount: 2, totalCount: 4 }],
+    });
+    expect(getByLabelText('Next photo')).toBeEnabled();
+    await fireEvent.click(getByLabelText('Next photo'));
+    expect(onFetchServerPage).toHaveBeenCalledWith(1);
+    expect(onNavigate).toHaveBeenCalledWith(0);
+  });
+
+  it('fetches the previous server page at the first item and selects its last item', async () => {
+    const onNavigate = vi.fn();
+    const props = {
+      ...makeProps([MATCH], 0),
+      onNavigate,
+      serverPage: 1,
+      pageMap: [{ pageSize: 2, pageCount: 2, totalCount: 3 }],
+    };
+    // The parent swaps in the previous page's matches before the fetch resolves.
+    const { getByLabelText, rerender } = render(PreviewPanel, {
+      ...props,
+      onFetchServerPage: vi.fn(async () => {
+        await rerender({ matches: [MATCH, MATCH2], serverPage: 0 });
+        return true;
+      }),
+    });
+    await fireEvent.click(getByLabelText('Previous photo'));
+    expect(onNavigate).toHaveBeenCalledWith(1);
+  });
+
+  it('keeps the selection when the server page fetch fails', async () => {
+    const onNavigate = vi.fn();
+    const { getByLabelText } = render(PreviewPanel, {
+      ...makeProps([MATCH, MATCH2], 1),
+      onNavigate,
+      onFetchServerPage: vi.fn().mockResolvedValue(false),
+      pageMap: [{ pageSize: 2, pageCount: 2, totalCount: 4 }],
+    });
+    await fireEvent.click(getByLabelText('Next photo'));
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it('shows an error in place of the pager', () => {
+    const { getByRole, queryByLabelText } = render(PreviewPanel, {
+      ...makeProps([MATCH, MATCH2], 0),
+      error: 'Error loading page: boom',
+    });
+    expect(getByRole('status')).toHaveTextContent('Error loading page: boom');
+    expect(queryByLabelText('Next photo')).toBeNull();
   });
 });
 
