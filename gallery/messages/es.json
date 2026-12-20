@@ -24,11 +24,9 @@
   "preview_details": "Detalles",
   "preview_show_details": "Mostrar detalles",
   "preview_close_details": "Cerrar detalles",
-  "preview_overview": "Resumen",
   "preview_camera": "Cámara",
   "preview_location": "Ubicación",
-  "preview_rating": "Valoración: {rating} de 5",
-  "preview_video": "Vídeo",
+  "preview_rating": "Valoración: {n} de 5",
   "preview_audio_yes": "Sí",
   "preview_audio_no": "No",
   "preview_codec_warning": "Es posible que este navegador no pueda reproducir vídeos {codec}",
@@ -46,7 +44,8 @@
   "field_iso": "ISO",
   "field_aperture": "Apertura",
   "field_exposure": "Exposición",
-  "field_focal_length": "Distancia focal",
+  "field_focal_length": "Focal",
+  "field_focal_length_actual": "Distancia focal real: {value}",
   "indexing_title": "Indexando {scope}",
   "indexing_scope_partitions_one": "{count} partición en {library}",
   "indexing_scope_partitions_other": "{count} particiones en {library}",
@@ -69,5 +68,7 @@
   "indexing_failed_title": "Error de indexación",
   "error_unknown": "Error desconocido",
   "grid_alt_photo": "Foto, {date}",
-  "grid_alt_video": "Vídeo, {date}"
+  "grid_alt_video": "Vídeo, {date}",
+  "preview_resize_details": "Cambiar tamaño de detalles",
+  "preview_information": "Información"
 }

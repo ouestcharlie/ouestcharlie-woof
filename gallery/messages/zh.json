@@ -24,11 +24,9 @@
   "preview_details": "详细信息",
   "preview_show_details": "显示详细信息",
   "preview_close_details": "关闭详细信息",
-  "preview_overview": "概览",
   "preview_camera": "相机",
   "preview_location": "位置",
-  "preview_rating": "评分：5 分中的 {rating} 分",
-  "preview_video": "视频",
+  "preview_rating": "评分：5 分中的 {n} 分",
   "preview_audio_yes": "是",
   "preview_audio_no": "否",
   "preview_codec_warning": "此浏览器可能无法播放 {codec} 视频",
@@ -47,6 +45,7 @@
   "field_aperture": "光圈",
   "field_exposure": "曝光",
   "field_focal_length": "焦距",
+  "field_focal_length_actual": "实际焦距：{value}",
   "indexing_title": "正在索引 {scope}",
   "indexing_scope_partitions_one": "{library} 中的 {count} 个分区",
   "indexing_scope_partitions_other": "{library} 中的 {count} 个分区",
@@ -69,5 +68,7 @@
   "indexing_failed_title": "索引失败",
   "error_unknown": "未知错误",
   "grid_alt_photo": "照片，{date}",
-  "grid_alt_video": "视频，{date}"
+  "grid_alt_video": "视频，{date}",
+  "preview_resize_details": "调整详细信息大小",
+  "preview_information": "信息"
 }

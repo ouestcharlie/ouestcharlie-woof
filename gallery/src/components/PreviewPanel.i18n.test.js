@@ -15,7 +15,15 @@ const previewUrl = (m) =>
   m?.contentHash ? `http://127.0.0.1:8080/previews/${m.contentHash}.jpg` : null;
 
 function makeProps() {
-  return { matches: [MATCH], selectedIndex: 0, onNavigate: vi.fn(), previewUrl };
+  return {
+    matches: [MATCH],
+    selectedIndex: 0,
+    onNavigate: vi.fn(),
+    previewUrl,
+    stageWidth: 400,
+    stageHeight: 400,
+    narrow: true,
+  };
 }
 
 // Restore the base locale so other suites are unaffected.
@@ -25,9 +33,9 @@ describe('PreviewPanel — localized details panel', () => {
   it('renders the details subpane headings in French', async () => {
     setLocale('fr', { reload: false });
     const { getByText, getByTitle } = render(PreviewPanel, makeProps());
-    // Open the details panel via its (localized) info toggle.
+    // Open the overlay via its (localized) Details button.
     await fireEvent.click(getByTitle('Détails'));
-    expect(getByText("Vue d'ensemble")).toBeInTheDocument();
+    expect(getByText('Informations')).toBeInTheDocument();
     expect(getByText('Appareil photo')).toBeInTheDocument();
     expect(getByText('Localisation')).toBeInTheDocument();
     // No GPS on MATCH → localized empty state.
@@ -37,7 +45,7 @@ describe('PreviewPanel — localized details panel', () => {
   it('renders the same headings in English by default', async () => {
     const { getByText, getByTitle } = render(PreviewPanel, makeProps());
     await fireEvent.click(getByTitle('Details'));
-    expect(getByText('Overview')).toBeInTheDocument();
+    expect(getByText('Information')).toBeInTheDocument();
     expect(getByText('Camera')).toBeInTheDocument();
     expect(getByText('Location')).toBeInTheDocument();
   });

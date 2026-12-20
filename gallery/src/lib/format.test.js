@@ -7,6 +7,7 @@ import {
   formatAperture,
   formatExposure,
   formatFocal,
+  formatFocalActual,
   formatDuration,
   codecLabel,
   codecUnplayable,
@@ -26,9 +27,9 @@ describe('roundTrim', () => {
 });
 
 describe('formatAperture', () => {
-  it('formats with f/ prefix, trimmed', () => {
-    expect(formatAperture(8)).toBe('f/8');
-    expect(formatAperture(1.7999999523162842)).toBe('f/1.8');
+  it('formats with ƒ/ prefix, trimmed', () => {
+    expect(formatAperture(8)).toBe('ƒ/8');
+    expect(formatAperture(1.7999999523162842)).toBe('ƒ/1.8');
   });
   it('returns null when absent', () => {
     expect(formatAperture(null)).toBeNull();
@@ -49,15 +50,27 @@ describe('formatExposure', () => {
 });
 
 describe('formatFocal', () => {
-  it('omits the 35mm equivalent when only focal length is present', () => {
+  it('shows the actual focal length when there is no 35mm equivalent', () => {
     expect(formatFocal({ focalLength: 50 })).toBe('50 mm');
   });
-  it('appends the 35mm equivalent when present', () => {
-    expect(formatFocal({ focalLength: 5.539999961853027, focalLength35mm: 23 }))
-      .toBe('5.5 mm (23 mm eq.)');
+  it('shows only the 35mm equivalent when present', () => {
+    expect(formatFocal({ focalLength: 5.539999961853027, focalLength35mm: 23 })).toBe('23 mm');
+    expect(formatFocal({ focalLength35mm: 23 })).toBe('23 mm');
   });
-  it('returns null when focal length is absent', () => {
+  it('returns null when both are absent', () => {
     expect(formatFocal({})).toBeNull();
+  });
+});
+
+describe('formatFocalActual', () => {
+  it('gives the actual focal length when the 35mm equivalent is shown', () => {
+    expect(formatFocalActual({ focalLength: 5.539999961853027, focalLength35mm: 23 }))
+      .toBe('5.5 mm');
+  });
+  it('returns null when the actual length is already shown, or unknown', () => {
+    expect(formatFocalActual({ focalLength: 50 })).toBeNull();
+    expect(formatFocalActual({ focalLength35mm: 23 })).toBeNull();
+    expect(formatFocalActual({})).toBeNull();
   });
 });
 
@@ -67,6 +80,18 @@ describe('formatDimensions / formatCamera', () => {
   });
   it('returns null for partial dimensions', () => {
     expect(formatDimensions({ width: 4000 })).toBeNull();
+  });
+  it('keeps sensor order for orientation 1 (normal)', () => {
+    expect(formatDimensions({ width: 4000, height: 3000, orientation: 1 })).toBe('4000 × 3000');
+  });
+  it('keeps sensor order for orientation 3 (180°, no axis swap)', () => {
+    expect(formatDimensions({ width: 4000, height: 3000, orientation: 3 })).toBe('4000 × 3000');
+  });
+  it('keeps sensor order when orientation is absent', () => {
+    expect(formatDimensions({ width: 4000, height: 3000 })).toBe('4000 × 3000');
+  });
+  it.each([5, 6, 7, 8])('swaps width/height for orientation %i (90° rotation)', (orientation) => {
+    expect(formatDimensions({ width: 4000, height: 3000, orientation })).toBe('3000 × 4000');
   });
   it('joins make and model', () => {
     expect(formatCamera({ make: 'Canon', model: 'EOS R5' })).toBe('Canon EOS R5');

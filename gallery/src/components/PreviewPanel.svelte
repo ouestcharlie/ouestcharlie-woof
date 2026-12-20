@@ -1,5 +1,5 @@
 <script>
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, tick, untrack } from 'svelte';
   import * as m from '../paraglide/messages.js';
   import {
     formatDate,
@@ -8,16 +8,24 @@
     formatAperture,
     formatExposure,
     formatFocal,
+    formatFocalActual,
     formatDuration,
     codecLabel,
     codecUnplayable,
     formatGps,
     truncate,
-    tagLeaf,
     groupTagPaths,
   } from '../lib/format.js';
   import { itemOffset } from '../lib/pagination.js';
-  import { fitBox, displayedAspectRatio } from '../lib/layout.js';
+  import {
+    fitBox,
+    displayedAspectRatio,
+    photoAreaWidth,
+    clampDetailsWidth,
+    DETAILS_DEFAULT_WIDTH,
+    DETAILS_MIN_WIDTH,
+    DETAILS_MAX_WIDTH,
+  } from '../lib/layout.js';
   import Pager from './Pager.svelte';
 
   /**
@@ -30,6 +38,8 @@
    *   active?: boolean,
    *   stageWidth?: number,
    *   stageHeight?: number,
+   *   narrow?: boolean,
+   *   sessionId?: string | null,
    *   onShownRatio?: (ratio: number) => void,
    *   serverPage?: number,
    *   pageMap?: Array<{pageSize: number, pageCount: number, totalCount: number}> | null,
@@ -46,6 +56,8 @@
     active = true,
     stageWidth = 0,
     stageHeight = 0,
+    narrow = false,
+    sessionId = null,
     onShownRatio = () => {},
     serverPage = 0,
     pageMap = null,
@@ -62,9 +74,113 @@
   // Ref to the active <video>, so navigating away can pause it.
   let videoEl = $state(null);
 
-  // Details side panel — overlay on top of the image, collapsed by default.
-  let panelOpen = $state(false);
-  function togglePanel() { panelOpen = !panelOpen; }
+  // --- Details panel: docked at >= 600px, a full-stage overlay below. ---
+  // Narrow mode: the overlay is collapsed by default, toggled by the Details
+  // button. Docked mode: the panel is always visible, resizable.
+  let overlayOpen = $state(false);
+  let detailsButtonEl = $state(null);
+  let overlayCloseEl = $state(null);
+
+  function storageKey() {
+    return sessionId ? `woof.detailsWidth.${sessionId}` : null;
+  }
+
+  // Read the remembered panel width for this session. The MCP iframe may
+  // refuse storage access (e.g. partitioned/third-party storage): keep the
+  // width in memory only when that happens.
+  function loadPanelWidth() {
+    const key = storageKey();
+    if (!key) return DETAILS_DEFAULT_WIDTH;
+    try {
+      const raw = sessionStorage.getItem(key);
+      const n = raw != null ? Number(raw) : NaN;
+      return Number.isFinite(n) ? n : DETAILS_DEFAULT_WIDTH;
+    } catch {
+      return DETAILS_DEFAULT_WIDTH;
+    }
+  }
+
+  function savePanelWidth(width) {
+    const key = storageKey();
+    if (!key) return;
+    try {
+      sessionStorage.setItem(key, String(Math.round(width)));
+    } catch {
+      // Storage refused — the width stays in memory for this session only.
+    }
+  }
+
+  // Initial value only — deliberately not reactive: re-clamping on later
+  // width/session changes is handled by the $effects below.
+  let panelWidth = $state(
+    untrack(() => clampDetailsWidth(loadPanelWidth(), stageWidth || DETAILS_DEFAULT_WIDTH * 2)),
+  );
+  let lastSessionId = untrack(() => sessionId);
+
+  // A new search (new session id) starts the panel at the default width.
+  // Re-clamp whenever the view width changes, so the panel never ends up
+  // past half the view after a resize.
+  $effect(() => {
+    if (sessionId !== lastSessionId) {
+      lastSessionId = sessionId;
+      panelWidth = clampDetailsWidth(loadPanelWidth(), stageWidth || DETAILS_DEFAULT_WIDTH * 2);
+    }
+  });
+  $effect(() => {
+    const clamped = clampDetailsWidth(panelWidth, stageWidth);
+    if (clamped !== panelWidth) panelWidth = clamped;
+  });
+
+  function setPanelWidth(width) {
+    panelWidth = clampDetailsWidth(width, stageWidth);
+    savePanelWidth(panelWidth);
+  }
+
+  const ARROW_STEP = 16;
+  function onSeparatorKeydown(e) {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); setPanelWidth(panelWidth + ARROW_STEP); }
+    if (e.key === 'ArrowRight') { e.preventDefault(); setPanelWidth(panelWidth - ARROW_STEP); }
+  }
+
+  // Drag-resize: pointer capture so the drag survives leaving the handle.
+  let dragStartX = 0;
+  let dragStartWidth = 0;
+  function onSeparatorPointerDown(e) {
+    dragStartX = e.clientX;
+    dragStartWidth = panelWidth;
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+  function onSeparatorPointerMove(e) {
+    if (e.buttons === 0) return;
+    // The panel sits right of the separator: dragging left (negative dx)
+    // widens it.
+    setPanelWidth(dragStartWidth - (e.clientX - dragStartX));
+  }
+  function onSeparatorPointerUp(e) {
+    e.currentTarget.releasePointerCapture(e.pointerId);
+  }
+
+  function openOverlay() {
+    overlayOpen = true;
+    tick().then(() => overlayCloseEl?.focus());
+  }
+  function closeOverlay() {
+    overlayOpen = false;
+    tick().then(() => detailsButtonEl?.focus());
+  }
+
+  // Capture phase on window: fires before App's own (bubble-phase) Escape
+  // handler, so the first Escape only closes the overlay and never reaches
+  // the full-screen exit.
+  function onWindowKeydownCapture(e) {
+    if (e.key === 'Escape' && overlayOpen) {
+      e.stopPropagation();
+      closeOverlay();
+    }
+  }
+
+  let photoWidth = $derived(photoAreaWidth(stageWidth, narrow, panelWidth));
+  let detailsMaxWidth = $derived(Math.min(DETAILS_MAX_WIDTH, stageWidth / 2));
 
   // shownUrl: the last fully-loaded URL, kept visible while the next image loads.
   // jpegUrl becomes shownUrl only once the img fires onload, avoiding flicker.
@@ -87,7 +203,7 @@
   // applies the container's rotation); null until its metadata has loaded.
   let videoRatio = $state(null);
   $effect(() => {
-    videoSrc;
+    videoSrc; // re-run when navigating between videos
     videoRatio = null;
   });
 
@@ -114,7 +230,7 @@
   // shapes. The item box is the largest of its aspect ratio that fits.
   //
   // The ratio is the one of what is on screen: the decoded image (or video)
-  // once loaded, so the box, and the caption at its top, always match the
+  // once loaded, so the box, and the caption chip at its top, always match the
   // picture even when the item's width/height metadata is stale (e.g. EXIF
   // size tags not updated after a crop). The metadata is the first guess,
   // before anything is decoded. While the next photo loads, the previous one
@@ -123,7 +239,9 @@
   let aspectRatio = $derived(
     (isVideo ? videoRatio : shownUrl ? shownRatio : null) ?? metadataRatio,
   );
-  let box = $derived(fitBox(stageWidth, stageHeight, aspectRatio));
+  // Width comes from the computed photo area (narrows/widens with the docked
+  // panel); height is the stage's explicit px height, unaffected by the panel.
+  let box = $derived(fitBox(photoWidth, stageHeight, aspectRatio));
 
   // Stepping crosses server pages: past the last item of a loaded page, Next
   // fetches the following page; before its first item, Previous fetches the
@@ -183,220 +301,328 @@
     if (e.key === 'ArrowRight') { e.preventDefault(); next(); }
   }
 
-  // Caption bar: truncate the description to keep the overlay compact.
-  const CAPTION_MAX = 100;
+  // Caption chip: title only — the description, truncated, or the date when
+  // there is no description. (The old caption scrim showed tags/filename/date
+  // too; those moved into the details panel.)
+  // A title cut short (past CHIP_MAX, or by the CSS ellipsis at the photo
+  // area's width) makes the chip a button: a click shows the whole
+  // description, wrapped within the photo area; a second click, Escape or
+  // another item collapses it.
+  const CHIP_MAX = 80;
+  let description = $derived(match?.description || null);
+  let chipExpanded = $state(false);
+  let chipEl = $state(null);
+  let chipOverflows = $state(false);
+  let chipText = $derived(
+    chipExpanded && description
+      ? description
+      : (truncate(description, CHIP_MAX) ?? formatDate(match?.dateTaken)),
+  );
+  let chipExpandable = $derived(
+    !!description && (chipExpanded || description.length > CHIP_MAX || chipOverflows),
+  );
 
-  let captionDescription = $derived(truncate(match?.description, CAPTION_MAX));
-  // Tags are "|"-separated paths; the caption shows only the leaf (full path in
-  // the tooltip), the details panel the whole hierarchy grouped by parent.
-  let captionTags = $derived(match?.tags?.slice(0, 5) ?? []);
+  // Another item: start collapsed.
+  $effect(() => {
+    void match;
+    chipExpanded = false;
+  });
+
+  // Is the collapsed text cut by the CSS ellipsis? Measured after layout,
+  // again whenever the text or the photo area's width changes.
+  $effect(() => {
+    void chipText;
+    void photoWidth;
+    void narrow;
+    if (!chipEl || chipExpanded) return;
+    const el = chipEl;
+    tick().then(() => {
+      chipOverflows = el.scrollWidth > el.clientWidth;
+    });
+  });
+
+  function toggleChip() {
+    chipExpanded = !chipExpanded;
+  }
+
+  // Escape on the expanded chip only collapses it: it never reaches App's
+  // full-screen exit (window, bubble phase).
+  function onChipKeydown(e) {
+    if (e.key === 'Escape' && chipExpanded) {
+      e.stopPropagation();
+      chipExpanded = false;
+    }
+  }
+
+  // Tags: the details panel shows the whole hierarchy grouped by parent.
   let tagGroups = $derived(groupTagPaths(match?.tags));
   let cameraLine = $derived(formatCamera(match));
   let gpsLine = $derived(formatGps(match?.gps));
   let durationLine = $derived(isVideo ? formatDuration(match?.durationSeconds) : null);
   let codecName = $derived(isVideo ? codecLabel(match?.videoCodec) : null);
   let codecWarn = $derived(isVideo && codecUnplayable(match?.videoCodec));
+  let noCameraData = $derived(
+    !isVideo && !cameraLine && !match?.lensModel && match?.isoSpeed == null
+      && match?.aperture == null && match?.exposureTime == null && match?.focalLength == null,
+  );
 
-  onMount(() => { window.addEventListener('keydown', onKeydown); });
-  onDestroy(() => { window.removeEventListener('keydown', onKeydown); pauseVideo(); });
+  onMount(() => {
+    window.addEventListener('keydown', onKeydown);
+    window.addEventListener('keydown', onWindowKeydownCapture, true);
+  });
+  onDestroy(() => {
+    window.removeEventListener('keydown', onKeydown);
+    window.removeEventListener('keydown', onWindowKeydownCapture, true);
+    pauseVideo();
+  });
 </script>
 
 <div class="panel">
-  <div class="viewer" style="height: {stageHeight}px">
+  <!-- Stage: [photo area | separator | details panel] when docked (>= 600px);
+       the photo area is the whole stage when narrow. Explicit px height
+       throughout (stageHeight, from App) — never height: 100% or dvh, the
+       height chain above is indefinite in the MCP iframe. Only the photo
+       area's width changes with the panel; the stage height never does. -->
+  <div class="stage" style="height: {stageHeight}px">
     {#if match}
-    <div class="preview-container" style="width: {box.width}px; height: {box.height}px">
-      {#if isVideo}
-        <!--
-          Video: <video> with the cover-frame JPEG as poster so the panel shows
-          an image instantly while the stream buffers. Playback starts
-          automatically when the preview is active (see the effect above).
-        -->
-        <!-- svelte-ignore a11y_media_has_caption -->
-        <video
-          bind:this={videoEl}
-          class="preview-video"
-          src={videoSrc}
-          poster={jpegUrl}
-          controls
-          preload="metadata"
-          onloadedmetadata={onVideoMetadata}
-        ></video>
-      {:else}
-        <!-- Previous image stays visible underneath while the next one loads. -->
-        {#if shownUrl}
-          <img src={shownUrl} class="preview-img" alt="" aria-hidden="true" />
-        {/if}
+      <div class="photo-area" style="width: {photoWidth}px; height: {stageHeight}px">
+        <div class="preview-container" style="width: {box.width}px; height: {box.height}px">
+          {#if isVideo}
+            <!--
+              Video: <video> with the cover-frame JPEG as poster so the panel shows
+              an image instantly while the stream buffers. Playback starts
+              automatically when the preview is active (see the effect above).
+            -->
+            <!-- svelte-ignore a11y_media_has_caption -->
+            <video
+              bind:this={videoEl}
+              class="preview-video"
+              src={videoSrc}
+              poster={jpegUrl}
+              controls
+              preload="metadata"
+              onloadedmetadata={onVideoMetadata}
+            ></video>
+          {:else}
+            <!-- Previous image stays visible underneath while the next one loads. -->
+            {#if shownUrl}
+              <img src={shownUrl} class="preview-img" alt="" aria-hidden="true" />
+            {/if}
 
-        <!--
-          Incoming image. Always in DOM (when jpegUrl is available) so the browser
-          fetches it and fires onload reliably — display:none suppresses onload
-          in some sandboxed environments (e.g. Claude Desktop iframe).
-          Fades in once loaded, then becomes the new shownUrl.
-        -->
-        {#if jpegUrl}
-          <img
-            src={jpegUrl}
-            class="preview-img incoming"
-            class:loaded={previewLoaded}
-            onload={onImageLoad}
-            alt={match.filename}
-          />
-        {/if}
+            <!--
+              Incoming image. Always in DOM (when jpegUrl is available) so the browser
+              fetches it and fires onload reliably — display:none suppresses onload
+              in some sandboxed environments (e.g. Claude Desktop iframe).
+              Fades in once loaded, then becomes the new shownUrl.
+            -->
+            {#if jpegUrl}
+              <img
+                src={jpegUrl}
+                class="preview-img incoming"
+                class:loaded={previewLoaded}
+                onload={onImageLoad}
+                alt={match.filename}
+              />
+            {/if}
 
-        {#if showSpinner}
-          <div class="loading-overlay" class:dim={!!shownUrl}>
-            <div class="spinner"></div>
-          </div>
-        {/if}
-      {/if}
-
-      <!-- Info toggle for the details side panel. Hidden while the panel is
-           open (the panel has its own close button) so it doesn't overlap the
-           panel in narrow-screen bottom-sheet mode. -->
-      {#if !panelOpen}
-        <button
-          class="info-toggle"
-          onclick={togglePanel}
-          aria-label={m.preview_show_details()}
-          aria-expanded="false"
-          title={m.preview_details()}
-        >ⓘ</button>
-      {/if}
-
-      <!-- Caption bar overlaid at the bottom of the image. -->
-      <div class="caption">
-        {#if captionDescription}
-          <div class="caption-desc">{captionDescription}</div>
-        {/if}
-        {#if captionTags.length}
-          <div class="pills">
-            {#each captionTags as tag (tag)}
-              <span class="pill" title={tag}>{tagLeaf(tag)}</span>
-            {/each}
-          </div>
-        {/if}
-        <div class="caption-foot">
-          <span class="caption-filename">{match.filename}</span>
-          {#if match.dateTaken}
-            <span class="caption-sep" aria-hidden="true">–</span>
-            <span class="caption-date">{formatDate(match.dateTaken)}</span>
-          {/if}
-          {#if durationLine}
-            <span class="caption-duration">{durationLine}</span>
+            {#if showSpinner}
+              <div class="loading-overlay" class:dim={!!shownUrl}>
+                <div class="spinner"></div>
+              </div>
+            {/if}
           {/if}
         </div>
-      </div>
 
-      <!-- Collapsible details side panel (overlay — does not resize the image). -->
-      {#if panelOpen}
-        <aside class="details">
-          <header class="details-head">
-            <span>{m.preview_details()}</span>
-            <button class="details-close" onclick={togglePanel} aria-label={m.preview_close_details()}>×</button>
-          </header>
-
-          <section class="subpane">
-            <h3>{m.preview_overview()}</h3>
-            {#if match.rating > 0}
-              <div class="stars" aria-label={m.preview_rating({ rating: match.rating })}>
-                <span aria-hidden="true">{'★'.repeat(match.rating)}{'☆'.repeat(5 - match.rating)}</span>
-              </div>
-            {/if}
-            {#if match.description}
-              <div class="field"><span class="field-val desc">{match.description}</span></div>
-            {/if}
-            {#if tagGroups.length}
-              <div class="pills tags">
-                {#each tagGroups as group (group.paths[0])}
-                  <!-- No whitespace between segments: spacing comes from .tag-sep margins. -->
-                  <span class="pill tag-path" title={group.paths.join('\n')}
-                    >{#each group.parent as level, i (i)}<span class="tag-ancestor">{level}</span
-                      ><span class="tag-sep" aria-hidden="true">›</span
-                    >{/each}{#each group.leaves as leaf, i (leaf)}{#if i > 0}<span
-                          class="tag-sep"
-                          aria-hidden="true">·</span
-                        >{/if}<span class="tag-leaf">{leaf}</span
-                      >{/each}</span
-                  >
-                {/each}
-              </div>
-            {/if}
-            {#if match.dateTaken}
-              <div class="field"><span class="field-key">{m.field_date()}</span><span class="field-val">{formatDate(match.dateTaken)}</span></div>
-            {/if}
-            <div class="field"><span class="field-key">{m.field_file()}</span><span class="field-val">{match.filename}</span></div>
-            {#if match.partition}
-              <div class="field"><span class="field-key">{m.field_partition()}</span><span class="field-val">{match.partition}</span></div>
-            {/if}
-            {#if formatDimensions(match)}
-              <div class="field"><span class="field-key">{m.field_dimensions()}</span><span class="field-val">{formatDimensions(match)}</span></div>
-            {/if}
-            {#if durationLine}
-              <div class="field"><span class="field-key">{m.field_duration()}</span><span class="field-val">{durationLine}</span></div>
-            {/if}
-          </section>
-
-          {#if isVideo}
-            <section class="subpane">
-              <h3>{m.preview_video()}</h3>
-              {#if codecName}
-                <div class="field">
-                  <span class="field-key">{m.field_codec()}</span>
-                  <span class="field-val">
-                    {codecName}
-                    {#if codecWarn}
-                      <span class="codec-warn">{m.preview_codec_warning({ codec: codecName })}</span>
-                    {/if}
-                  </span>
-                </div>
-              {/if}
-              {#if match.hasAudio != null}
-                <div class="field"><span class="field-key">{m.field_audio()}</span><span class="field-val">{match.hasAudio ? m.preview_audio_yes() : m.preview_audio_no()}</span></div>
-              {/if}
-              {#if cameraLine}
-                <div class="field"><span class="field-key">{m.field_camera()}</span><span class="field-val">{cameraLine}</span></div>
-              {/if}
-            </section>
+        <!-- Caption chip: top left corner of the photo area, with the same
+             inset on every side, whatever the photo's shape. -->
+        {#if chipText}
+          {#if chipExpandable}
+            <button
+              type="button"
+              bind:this={chipEl}
+              class="chip expandable"
+              class:expanded={chipExpanded}
+              class:narrow
+              aria-expanded={chipExpanded}
+              onclick={toggleChip}
+              onkeydown={onChipKeydown}
+            >{chipText}</button>
           {:else}
-          <section class="subpane">
-            <h3>{m.preview_camera()}</h3>
-            {#if cameraLine}
-              <div class="field"><span class="field-key">{m.field_camera()}</span><span class="field-val">{cameraLine}</span></div>
-            {/if}
-            {#if match.lensModel}
-              <div class="field"><span class="field-key">{m.field_lens()}</span><span class="field-val">{match.lensModel}</span></div>
-            {/if}
-            {#if match.isoSpeed != null}
-              <div class="field"><span class="field-key">{m.field_iso()}</span><span class="field-val">{match.isoSpeed}</span></div>
-            {/if}
-            {#if formatAperture(match.aperture)}
-              <div class="field"><span class="field-key">{m.field_aperture()}</span><span class="field-val">{formatAperture(match.aperture)}</span></div>
-            {/if}
-            {#if formatExposure(match.exposureTime)}
-              <div class="field"><span class="field-key">{m.field_exposure()}</span><span class="field-val">{formatExposure(match.exposureTime)}</span></div>
-            {/if}
-            {#if formatFocal(match)}
-              <div class="field"><span class="field-key">{m.field_focal_length()}</span><span class="field-val">{formatFocal(match)}</span></div>
-            {/if}
-            {#if !cameraLine && !match.lensModel && match.isoSpeed == null && match.aperture == null && match.exposureTime == null && match.focalLength == null}
-              <div class="field empty">{m.preview_no_camera()}</div>
-            {/if}
-          </section>
+            <div bind:this={chipEl} class="chip" class:narrow>{chipText}</div>
+          {/if}
+        {/if}
+
+        {#if narrow}
+          <!-- Narrow screens: a glass Details button opens a full-stage overlay. -->
+          {#if !overlayOpen}
+            <button
+              bind:this={detailsButtonEl}
+              class="details-toggle"
+              onclick={openOverlay}
+              aria-label={m.preview_show_details()}
+              aria-expanded="false"
+              title={m.preview_details()}
+            >
+              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <rect x="2.5" y="2.5" width="13" height="13" rx="1.5" />
+                <line x1="12" y1="2.5" x2="12" y2="15.5" />
+              </svg>
+            </button>
           {/if}
 
-          <section class="subpane">
-            <h3>{m.preview_location()}</h3>
-            {#if gpsLine}
-              <div class="field"><span class="field-val">{gpsLine}</span></div>
-            {:else}
-              <div class="field empty">{m.preview_no_location()}</div>
-            {/if}
-          </section>
+          {#if overlayOpen}
+            <aside class="overlay" aria-label={m.preview_details()}>
+              <button
+                bind:this={overlayCloseEl}
+                class="overlay-close"
+                onclick={closeOverlay}
+                aria-label={m.preview_close_details()}
+                title={m.preview_close_details()}
+              >×</button>
+              <div class="overlay-body">
+                {@render panelSections()}
+              </div>
+            </aside>
+          {/if}
+        {/if}
+      </div>
+
+      {#if !narrow}
+        <!-- Resize separator. Dragging and the arrow keys change the docked
+             panel's width; the stage height never moves. -->
+        <!-- A focusable, draggable separator (ARIA "splitter" pattern) is a
+             recognized exception to the usual non-interactive-element rules. -->
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <div
+          class="separator"
+          role="separator"
+          aria-orientation="vertical"
+          aria-valuenow={Math.round(panelWidth)}
+          aria-valuemin={DETAILS_MIN_WIDTH}
+          aria-valuemax={Math.round(detailsMaxWidth)}
+          aria-label={m.preview_resize_details()}
+          tabindex="0"
+          onkeydown={onSeparatorKeydown}
+          onpointerdown={onSeparatorPointerDown}
+          onpointermove={onSeparatorPointerMove}
+          onpointerup={onSeparatorPointerUp}
+        ></div>
+
+        <!-- Docked details panel: always visible, same height as the stage. -->
+        <aside class="details-panel" style="width: {panelWidth}px; height: {stageHeight}px">
+          <div class="panel-scroll">
+            {@render panelSections()}
+          </div>
         </aside>
       {/if}
-    </div>
     {/if}
   </div>
+
+  {#snippet panelSections()}
+    <section class="subpane" class:bordered={narrow}>
+      <h3 class:visually-hidden={narrow}>{m.preview_information()}</h3>
+      {#if match.rating > 0}
+        <div class="stars" aria-label={m.preview_rating({ n: match.rating })}>
+          <span aria-hidden="true">{'★'.repeat(match.rating)}{'☆'.repeat(5 - match.rating)}</span>
+        </div>
+      {/if}
+      {#if tagGroups.length}
+        <div class="pills tags">
+          {#each tagGroups as group (group.paths[0])}
+            <!-- No whitespace between segments: spacing comes from .tag-sep margins. -->
+            <span class="pill tag-path" title={group.paths.join('\n')}
+              >{#each group.parent as level, i (i)}<span class="tag-ancestor">{level}</span
+                ><span class="tag-sep" aria-hidden="true">›</span
+              >{/each}{#each group.leaves as leaf, i (leaf)}{#if i > 0}<span
+                    class="tag-sep"
+                    aria-hidden="true">·</span
+                  >{/if}<span class="tag-leaf">{leaf}</span
+                >{/each}</span
+          >
+          {/each}
+        </div>
+      {/if}
+      <div class="fields">
+      {#if match.dateTaken}
+        <div class="field"><span class="field-key">{m.field_date()}</span><span class="field-val">{formatDate(match.dateTaken)}</span></div>
+      {/if}
+      <div class="field"><span class="field-key">{m.field_file()}</span><span class="field-val">{match.filename}</span></div>
+      {#if match.partition}
+        <div class="field"><span class="field-key">{m.field_partition()}</span><span class="field-val">{match.partition}</span></div>
+      {/if}
+      {#if formatDimensions(match)}
+        <div class="field"><span class="field-key">{m.field_dimensions()}</span><span class="field-val">{formatDimensions(match)}</span></div>
+      {/if}
+      {#if durationLine}
+        <div class="field"><span class="field-key">{m.field_duration()}</span><span class="field-val">{durationLine}</span></div>
+      {/if}
+      </div>
+    </section>
+
+    {#if isVideo}
+      <section class="subpane" class:bordered={narrow}>
+        <h3 class:visually-hidden={narrow}>{m.preview_camera()}</h3>
+        <div class="fields">
+        {#if codecName}
+          <div class="field">
+            <span class="field-key">{m.field_codec()}</span>
+            <span class="field-val">
+              {codecName}
+              {#if codecWarn}
+                <span class="codec-warn">{m.preview_codec_warning({ codec: codecName })}</span>
+              {/if}
+            </span>
+          </div>
+        {/if}
+        {#if match.hasAudio != null}
+          <div class="field"><span class="field-key">{m.field_audio()}</span><span class="field-val">{match.hasAudio ? m.preview_audio_yes() : m.preview_audio_no()}</span></div>
+        {/if}
+        </div>
+      </section>
+    {:else}
+      <section class="subpane" class:bordered={narrow}>
+        <h3 class:visually-hidden={narrow}>{m.preview_camera()}</h3>
+        {#if cameraLine || match.lensModel}
+          <div class="camera-line">
+            {[cameraLine, match.lensModel].filter(Boolean).join(' — ')}
+          </div>
+        {/if}
+        {#if !noCameraData}
+          <div class="camera-cells">
+            {#if match.isoSpeed != null}
+              <div class="cell"><span class="cell-val">{match.isoSpeed}</span><span class="cell-key">{m.field_iso()}</span></div>
+            {/if}
+            {#if formatAperture(match.aperture)}
+              <div class="cell"><span class="cell-val">{formatAperture(match.aperture)}</span><span class="cell-key">{m.field_aperture()}</span></div>
+            {/if}
+            {#if formatExposure(match.exposureTime)}
+              <div class="cell"><span class="cell-val">{formatExposure(match.exposureTime)}</span><span class="cell-key">{m.field_exposure()}</span></div>
+            {/if}
+            {#if formatFocal(match)}
+              {@const actual = formatFocalActual(match)}
+              <div class="cell" title={actual ? m.field_focal_length_actual({ value: actual }) : undefined}>
+                <span class="cell-val">{formatFocal(match)}</span><span class="cell-key">{m.field_focal_length()}</span>
+              </div>
+            {/if}
+          </div>
+        {:else}
+          <div class="field empty">{m.preview_no_camera()}</div>
+        {/if}
+      </section>
+    {/if}
+
+    <section class="subpane" class:bordered={narrow}>
+      <h3 class:visually-hidden={narrow}>{m.preview_location()}</h3>
+      {#if gpsLine}
+        <div class="map-placeholder" aria-hidden="true"></div>
+        <div class="field"><span class="field-val">{gpsLine}</span></div>
+      {:else}
+        <div class="field empty">{m.preview_no_location()}</div>
+      {/if}
+    </section>
+  {/snippet}
+
   <Pager
     label={m.pager_item_position({ n: position, total: grandTotal })}
     previousLabel={m.pager_previous_photo()}
@@ -420,23 +646,34 @@
   /* Explicit px height (inline style, from App): the height chain is
      indefinite in the MCP iframe, and a height taken from the item would move
      the footer pager at every step. No dvh: it would feed back into the
-     reported inline height. */
-  .viewer {
+     reported inline height. Row layout: [photo area | separator | panel];
+     the photo area is the whole stage in narrow mode. No vertical centering
+     of the stage itself — only the photo box within the (already definite)
+     photo area is centered. */
+  .stage {
     display: flex;
     flex: none;
     overflow: hidden;
+  }
+
+  .photo-area {
+    position: relative;
+    flex: none;
+    display: flex;
     align-items: center;
     justify-content: center;
+    overflow: hidden;
+    background: var(--color-background-secondary);
   }
 
   .preview-container {
     position: relative;
     overflow: hidden;
-    border-radius: var(--border-radius-xs, 4px);
+    border-radius: 12px;
     flex-shrink: 0;
     background: var(--color-background-secondary);
     /* Width and height: inline style, the largest box of the item's aspect
-       ratio that fits the stage (fitBox). */
+       ratio that fits the photo area (fitBox). */
   }
 
   .preview-img {
@@ -492,123 +729,203 @@
     to { transform: rotate(360deg); }
   }
 
-  /* Info toggle — overlays the top-right corner. */
-  .info-toggle {
+  /* Caption chip — glass pill at the top-left corner of the photo area, the
+     same 0.6rem inset on the left, top and right (max-width). */
+  .chip {
     position: absolute;
-    top: 0.5rem;
-    right: 0.5rem;
-    width: 2rem;
-    height: 2rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(0, 0, 0, 0.35);
-    border: none;
-    border-radius: 50%;
-    color: #fff;
-    font-size: 1.1rem;
-    line-height: 1;
-    cursor: pointer;
-    transition: background 0.15s;
-    z-index: 3;
-  }
-
-  .info-toggle:hover {
-    background: rgba(0, 0, 0, 0.6);
-  }
-
-  /* Caption bar — scrim + text overlaid at the image top, so it clears the
-     video controls at the bottom. Right padding leaves room for the info
-     toggle in the top-right corner. */
-  .caption {
-    position: absolute;
-    left: 0;
-    right: 0;
     top: 0;
-    padding: 0.7rem 3rem 0.8rem 0.8rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
+    left: 0;
+    margin: 0.6rem;
+    max-width: calc(100% - 1.2rem);
+    padding: 0.35rem 0.6rem;
+    font-size: 12px;
+    line-height: 1.3;
     color: #fff;
-    background: linear-gradient(to bottom, rgba(0, 0, 0, 0.65), rgba(0, 0, 0, 0));
+    background: rgba(20, 20, 19, 0.62);
+    backdrop-filter: blur(20px) saturate(1.6);
+    -webkit-backdrop-filter: blur(20px) saturate(1.6);
+    border: 0.5px solid rgba(255, 255, 255, 0.25);
+    border-radius: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     z-index: 2;
     pointer-events: none;
   }
 
-  .caption-desc {
-    font-size: 1rem;
-    line-height: 1.35;
+  /* A cut-short title: the chip is a button that expands in place. */
+  .chip.expandable {
+    pointer-events: auto;
+    cursor: pointer;
+    font-family: inherit;
+    text-align: left;
   }
 
-  .caption-foot {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem 0.75rem;
-    font-size: 0.85rem;
-    opacity: 0.9;
+  .chip.expandable:focus-visible {
+    outline: 2px solid var(--color-ring-primary);
+    outline-offset: 2px;
   }
 
-  .caption-filename {
-    font-weight: var(--font-weight-medium, 500);
+  /* Narrow mode: keep clear of the 44px Details button at the top right. */
+  .chip.narrow {
+    max-width: calc(100% - 1.2rem - 44px - 0.5rem);
   }
 
-  /* Pills — shared by caption bar and Overview subpane. */
-  .pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.3rem;
+  /* Expanded: the whole description, wrapped within the photo area,
+     scrolling if taller than it. */
+  .chip.expanded {
+    max-height: calc(100% - 1.2rem);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    overflow-y: auto;
+    text-overflow: clip;
   }
 
-  .pill {
-    display: inline-block;
-    padding: 0.1rem 0.55rem;
-    font-size: 0.72rem;
-    line-height: 1.4;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.18);
-    color: #fff;
-    white-space: nowrap;
-  }
-
-  /* Details side panel — right rail overlay by default. */
-  .details {
+  /* Details toggle (narrow mode) — glass button, top right of the photo. */
+  .details-toggle {
     position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    width: min(320px, 85%);
+    top: 0.5rem;
+    right: 0.5rem;
+    width: 44px;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(20, 20, 19, 0.62);
+    backdrop-filter: blur(20px) saturate(1.6);
+    -webkit-backdrop-filter: blur(20px) saturate(1.6);
+    border: 0.5px solid rgba(255, 255, 255, 0.25);
+    border-radius: 10px;
+    color: #fff;
+    cursor: pointer;
+    z-index: 3;
+  }
+
+  /* Full-stage overlay (narrow mode). */
+  .overlay {
+    position: absolute;
+    inset: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
-    padding: 0.75rem 0.9rem 1rem;
-    overflow-y: auto;
     color: #fff;
-    background: rgba(0, 0, 0, 0.72);
-    backdrop-filter: blur(4px);
+    background: rgba(20, 20, 19, 0.8);
+    backdrop-filter: blur(20px) saturate(1.6);
+    -webkit-backdrop-filter: blur(20px) saturate(1.6);
     z-index: 4;
   }
 
-  .details-head {
+  .overlay-close {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    width: 44px;
+    height: 44px;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    font-weight: var(--font-weight-medium, 500);
-    font-size: 0.9rem;
-    padding-bottom: 0.25rem;
-  }
-
-  .details-close {
-    background: none;
+    justify-content: center;
+    background: rgba(255, 255, 255, 0.12);
     border: none;
+    border-radius: 10px;
     color: #fff;
     font-size: 1.4rem;
     line-height: 1;
     cursor: pointer;
-    padding: 0 0.2rem;
+    z-index: 5;
+  }
+
+  .overlay-body {
+    flex: 1;
+    min-height: 0;
+    padding: 3.5rem 1rem 1rem;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+
+  .overlay-body::-webkit-scrollbar {
+    width: 8px;
+  }
+  .overlay-body::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.3);
+    border-radius: 4px;
+  }
+
+  /* Resize separator between the photo area and the docked panel: a narrow
+     clear gutter (width = DETAILS_SEPARATOR_WIDTH in lib/layout.js) with a
+     small grip. The ::before hit area reaches 4px over each neighbour, so the
+     handle stays easy to grab although it looks thin. */
+  .separator {
+    position: relative;
+    z-index: 1;
+    flex: none;
+    width: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: col-resize;
+    touch-action: none;
+  }
+
+  .separator::before {
+    content: '';
+    position: absolute;
+    inset: 0 -4px;
+  }
+
+  .separator::after {
+    content: '';
+    width: 2px;
+    height: 32px;
+    border-radius: 999px;
+    background: var(--color-border-secondary);
+    transition: background-color 0.15s;
+  }
+
+  .separator:hover::after,
+  .separator:active::after,
+  .separator:focus-visible::after {
+    background: var(--color-text-secondary, currentColor);
+  }
+
+  .separator:focus-visible {
+    outline: 2px solid var(--color-ring-primary);
+    outline-offset: -2px;
+    border-radius: 4px;
+  }
+
+  /* Docked details panel (>= 600px). Same height as the stage; width does
+     not affect it. Scrolls inside itself, with a scrollbar only when the
+     content is taller than the stage. Flat like the photo area next to it:
+     no border, square corners. */
+  .details-panel {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    background: var(--color-background-primary);
+    color: var(--color-text-primary);
+    overflow: hidden;
+  }
+
+  .panel-scroll {
+    flex: 1;
+    min-height: 0;
+    padding: 0.9rem 1rem 1rem;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+
+  .panel-scroll::-webkit-scrollbar {
+    width: 8px;
+  }
+  .panel-scroll::-webkit-scrollbar-thumb {
+    background: var(--color-border-secondary);
+    border-radius: 4px;
   }
 
   .subpane {
-    padding: 0.5rem 0;
+    padding: 0.6rem 0;
+  }
+
+  .subpane.bordered {
     border-top: 1px solid rgba(255, 255, 255, 0.15);
   }
 
@@ -618,6 +935,17 @@
     text-transform: uppercase;
     letter-spacing: 0.05em;
     opacity: 0.65;
+  }
+
+  /* Narrow-mode sections are separated by a thin line, not titled; the
+     heading stays in the DOM (for structure/tests) but is visually hidden. */
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
 
   .field {
@@ -630,21 +958,70 @@
 
   .field-key {
     flex-shrink: 0;
-    width: 6.5rem;
     opacity: 0.6;
   }
 
   .field-val {
+    min-width: 0;
     word-break: break-word;
   }
 
-  .field-val.desc {
-    line-height: 1.4;
+  /* Key/value rows share one grid: the key column is as wide as the longest
+     label (at most 45% of the panel), and values take the rest. Each row is a
+     subgrid, so it keeps its own padding. */
+  .fields {
+    display: grid;
+    grid-template-columns: fit-content(45%) minmax(0, 1fr);
+    column-gap: 0.75rem;
+  }
+
+  .fields > .field {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
   }
 
   .field.empty {
     opacity: 0.5;
     font-style: italic;
+  }
+
+  .camera-line {
+    font-size: 0.85rem;
+    margin-bottom: 0.4rem;
+  }
+
+  /* Camera cells wrap as the panel narrows/widens. */
+  .camera-cells {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+    gap: 4px;
+  }
+
+  /* Camera pill: value over its label, centered. Same translucent fill as the
+     tag pills, so it reads on the docked panel and on the dark overlay. */
+  .cell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 8px 4px;
+    border-radius: 8px;
+    background: var(--color-border-tertiary, rgba(128, 128, 128, 0.18));
+    text-align: center;
+  }
+
+  .cell-val {
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .cell-key {
+    font-size: 0.75rem;
+    line-height: 1.4;
+    opacity: 0.6;
   }
 
   /* Inline playability warning next to the codec row. */
@@ -664,11 +1041,23 @@
     margin-bottom: 0.5rem;
   }
 
-  /* Breathing room around the tag pills — more above (after the description)
-     than below (before the following fields). */
+  .pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+
   .pills.tags {
-    margin-top: 0.75rem;
     margin-bottom: 0.5rem;
+  }
+
+  .pill {
+    display: inline-block;
+    padding: 0.1rem 0.55rem;
+    font-size: 0.72rem;
+    line-height: 1.4;
+    border-radius: 999px;
+    background: var(--color-border-tertiary, rgba(128, 128, 128, 0.18));
   }
 
   /* Hierarchical tag pill: ancestors muted, leaves emphasized. Wraps inside the
@@ -690,15 +1079,13 @@
     font-weight: var(--font-weight-medium, 500);
   }
 
-  /* Narrow screens: side panel becomes a full-width bottom sheet. */
-  @media (max-width: 600px) {
-    .details {
-      top: auto;
-      left: 0;
-      width: auto;
-      max-height: 70%;
-      border-top-left-radius: var(--border-radius-xs, 4px);
-      border-top-right-radius: var(--border-radius-xs, 4px);
-    }
+  /* Map placeholder: aspect-ratio keeps it sized from width alone — never a
+     percentage height, which would be indefinite in the MCP iframe. */
+  .map-placeholder {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border-radius: 8px;
+    margin-bottom: 0.5rem;
+    background: var(--color-background-secondary);
   }
 </style>

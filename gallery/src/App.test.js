@@ -416,7 +416,7 @@ describe('App — inline height and safe area', () => {
 
     // Preview stage and grid rows share the grown stage height.
     const stage = grown - 64 - 64;
-    const viewer = container.querySelector('.viewer');
+    const viewer = container.querySelector('.stage');
     const rows = container.querySelector('.rows');
     expect(Math.abs(parseFloat(viewer.style.height) - stage)).toBeLessThanOrEqual(1);
     expect(Math.abs(parseFloat(rows.style.minHeight) - stage)).toBeLessThanOrEqual(1);

@@ -3,6 +3,7 @@
 // use `{#if}` to omit empty rows.
 
 import { getLocale } from '../paraglide/runtime.js';
+import { isRotated90 } from './layout.js';
 
 /**
  * Format an ISO datetime string to a locale-aware human-readable form.
@@ -27,8 +28,13 @@ export function formatShortDate(raw) {
   return d.toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' });
 }
 
+// Dimensions as displayed: the stored (sensor) width/height, swapped for
+// EXIF orientations 5–8 (a phone portrait stored landscape) — same rule as
+// displayedAspectRatio in lib/layout.js.
 export function formatDimensions(m) {
-  return m?.width && m?.height ? `${m.width} × ${m.height}` : null;
+  if (!(m?.width > 0 && m?.height > 0)) return null;
+  const [w, h] = isRotated90(m.orientation) ? [m.height, m.width] : [m.width, m.height];
+  return `${w} × ${h}`;
 }
 
 export function formatCamera(m) {
@@ -44,7 +50,7 @@ export function roundTrim(v, decimals = 1) {
 }
 
 export function formatAperture(v) {
-  return v != null ? `f/${roundTrim(v)}` : null;
+  return v != null ? `ƒ/${roundTrim(v)}` : null;
 }
 
 // Exposure time in seconds → "1/250 s" for sub-second, "2 s" otherwise.
@@ -54,11 +60,19 @@ export function formatExposure(v) {
   return `1/${Math.round(1 / v)} s`;
 }
 
+// Focal length as shown: the 35mm equivalent when known (comparable across
+// cameras), else the actual focal length.
 export function formatFocal(m) {
-  if (m?.focalLength == null) return null;
-  let s = `${roundTrim(m.focalLength)} mm`;
-  if (m.focalLength35mm != null) s += ` (${Math.round(m.focalLength35mm)} mm eq.)`;
-  return s;
+  if (m?.focalLength35mm != null) return `${Math.round(m.focalLength35mm)} mm`;
+  if (m?.focalLength != null) return `${roundTrim(m.focalLength)} mm`;
+  return null;
+}
+
+// Actual focal length, for the tooltip — only when formatFocal shows the
+// 35mm equivalent instead.
+export function formatFocalActual(m) {
+  if (m?.focalLength35mm == null || m?.focalLength == null) return null;
+  return `${roundTrim(m.focalLength)} mm`;
 }
 
 // Video duration in seconds → "mm:ss".
