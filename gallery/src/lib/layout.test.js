@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
   chatColumns,
-  fullscreenColumns,
+  gridRows,
+  MAX_TILE,
+  MIN_TILE,
   tileSize,
   inlineGridHeight,
   inlineGalleryHeight,
@@ -28,25 +30,34 @@ describe('chatColumns', () => {
   });
 });
 
-describe('fullscreenColumns', () => {
-  it('sizes tiles from the height and rounds the column count up', () => {
-    // tile = (800 - 4) / 3 = 265.33 → ceil(1282 / 267.33) = 5 columns
-    expect(fullscreenColumns(1280, 800)).toBe(5);
+describe('tile size', () => {
+  it('stays between MIN_TILE and MAX_TILE from 340 px to 4000 px', () => {
+    for (let width = 340; width <= 4000; width++) {
+      const tile = tileSize(width, chatColumns(width));
+      expect(tile).toBeGreaterThanOrEqual(MIN_TILE);
+      expect(tile).toBeLessThanOrEqual(MAX_TILE);
+    }
+  });
+});
+
+describe('gridRows', () => {
+  it('fills the height with width-derived tiles', () => {
+    // 1280 px → 11 columns, tile = (1280 - 20) / 11 = 114.5
+    // 672 px high → floor(674 / 116.5) = 5 rows
+    expect(gridRows(1280, 672)).toBe(5);
   });
 
-  it('keeps 3 rows within the available height', () => {
-    const width = 1280;
-    const height = 800;
-    const tile = tileSize(width, fullscreenColumns(width, height));
-    expect(3 * tile + 2 * 2).toBeLessThanOrEqual(height);
+  it('keeps the rows within the available height', () => {
+    for (const [width, height] of [[1280, 672], [1920, 952], [800, 1100], [360, 1600]]) {
+      const rows = gridRows(width, height);
+      const tile = tileSize(width, chatColumns(width));
+      expect(rows * tile + (rows - 1) * 2).toBeLessThanOrEqual(height);
+    }
   });
 
-  it('keeps at least 3 columns in a tall, narrow panel', () => {
-    expect(fullscreenColumns(360, 1600)).toBe(3);
-  });
-
-  it('falls back to the chat-card count without a usable height', () => {
-    expect(fullscreenColumns(720, 0)).toBe(6);
+  it('keeps at least 3 rows on a short screen or without a usable height', () => {
+    expect(gridRows(1280, 200)).toBe(3);
+    expect(gridRows(1280, 0)).toBe(3);
   });
 });
 

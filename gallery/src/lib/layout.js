@@ -1,10 +1,14 @@
 // Pure layout math for the gallery frame: column count, tile size and the
 // inline (chat card) height.
 //
-// The grid always shows ROWS rows of square tiles separated by GAP pixels and
-// spans the whole width inside the safe area. In the chat card the tile size
-// follows the width; in full screen it follows the available height, so the
-// rows fill the screen and the column count follows from the width.
+// The grid shows square tiles separated by GAP pixels and spans the whole
+// width inside the safe area. The tile size follows the width, in the chat
+// card and in full screen alike: a column is added as soon as a MIN_TILE tile
+// fits, which keeps tiles between MIN_TILE and about 150 px (below MAX_TILE),
+// so the 256 px thumbnails are never scaled up much. The row count fills the
+// stage height, leaving the spare pixels (less than a row) below the rows: in
+// the chat card that is ROWS rows, more once Preview has grown the stage for
+// a portrait item; in full screen as many as fit the screen.
 //
 // The inline height depends on the width and on the tallest item shown in
 // Preview, never on the iframe height: the host sets the iframe width and
@@ -13,15 +17,19 @@
 
 export const ROWS = 3;
 export const GAP = 2;
-// Smallest tile in the chat card; the column count grows with the width.
+// Smallest tile; the column count grows with the width.
 export const MIN_TILE = 112;
+// Largest tile: thumbnails are 256 px, about 2 × 128 CSS px on a 2× screen.
+// chatColumns never exceeds it (asserted in the tests), it is not a clamp.
+export const MAX_TILE = 160;
 export const MIN_COLUMNS = 3;
 // Fixed heights of the toolbar above the grid and the pager footer below it.
 export const TOOLBAR_HEIGHT = 64;
 export const FOOTER_HEIGHT = 64;
 
 /**
- * Column count in the chat card: as many tiles of at least MIN_TILE px as fit.
+ * Column count: as many tiles of at least MIN_TILE px as fit, and at least
+ * MIN_COLUMNS. Used in the chat card and in full screen.
  * @param {number} width - grid width in px
  * @returns {number}
  */
@@ -30,18 +38,17 @@ export function chatColumns(width) {
 }
 
 /**
- * Column count in full screen: tiles sized so ROWS rows fit the available
- * height, then as many columns as needed to span the width. Rounding the
- * count up makes tiles a little smaller than a third of the height, so the
- * rows never overflow.
+ * Row count: as many rows of width-derived tiles as fit the stage height, and
+ * at least ROWS. Full screen fills the screen; the chat card shows ROWS rows,
+ * or more once Preview has grown the stage for a portrait item.
  * @param {number} width - grid width in px
  * @param {number} availableHeight - height left for the grid in px
  * @returns {number}
  */
-export function fullscreenColumns(width, availableHeight) {
-  const tile = (availableHeight - (ROWS - 1) * GAP) / ROWS;
-  if (!(tile > 0)) return chatColumns(width);
-  return Math.max(MIN_COLUMNS, Math.ceil((width + GAP) / (tile + GAP)));
+export function gridRows(width, availableHeight) {
+  const tile = tileSize(width, chatColumns(width));
+  if (!(tile > 0) || !(availableHeight > 0)) return ROWS;
+  return Math.max(ROWS, Math.floor((availableHeight + GAP) / (tile + GAP)));
 }
 
 /**

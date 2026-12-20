@@ -305,7 +305,6 @@
         serverPage={serverPage}
         {pageMap}
         width={gridWidth}
-        fullscreenHeight={fullscreenGridHeight}
         {stageHeight}
         {error}
         onFetchServerPage={fetchServerPage}

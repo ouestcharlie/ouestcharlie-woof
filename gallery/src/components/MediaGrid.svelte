@@ -6,7 +6,7 @@
     totalDisplayPages,
     displayPageRange,
   } from '../lib/pagination.js';
-  import { ROWS, GAP, chatColumns, fullscreenColumns, tileSize } from '../lib/layout.js';
+  import { GAP, chatColumns, gridRows, tileSize } from '../lib/layout.js';
   import Pager from './Pager.svelte';
 
   /**
@@ -21,7 +21,6 @@
    *   onSelect: (index: number) => void,
    *   onPageSelect: (index: number) => void,
    *   width?: number,
-   *   fullscreenHeight?: number | null,
    *   stageHeight?: number,
    *   error?: string | null,
    * }}
@@ -40,7 +39,6 @@
     width = 0,
     // Height left for the grid rows in full screen; null in the chat card,
     // where the tile size follows the width only.
-    fullscreenHeight = null,
     stageHeight = 0,
     error = null,
   } = $props();
@@ -60,17 +58,20 @@
     return alt === match.filename ? alt : `${alt}\n${match.filename}`;
   }
 
-  let columns = $derived(
-    fullscreenHeight != null ? fullscreenColumns(width, fullscreenHeight) : chatColumns(width),
-  );
-  let displayPageSize = $derived(columns * ROWS);
-  // Explicit px height of the ROWS rows, so a partial last page keeps the
-  // same height and the footer does not move. When Preview has grown the
-  // stage for a portrait item, the rows area keeps that height too (spare
-  // space below the rows), so the footer stays where it is in Preview.
+  // Tiles are sized from the width, in the chat card and in full screen; the
+  // rows fill the stage height (App: grid rows grown by Preview in the chat
+  // card, what the screen leaves in full screen).
+  let columns = $derived(chatColumns(width));
+  let rows = $derived(gridRows(width, stageHeight));
+  let displayPageSize = $derived(columns * rows);
+  // Explicit px height of the rows area, so a partial last page keeps the
+  // same height and the footer does not move. It is at least the stage
+  // height: in full screen the spare pixels (less than a row) stay below the
+  // rows, and when Preview has grown the chat card for a portrait item the
+  // footer stays where it is in Preview.
   let rowsHeight = $derived(
     width > 0
-      ? Math.max(Math.floor(ROWS * tileSize(width, columns) + (ROWS - 1) * GAP), Math.floor(stageHeight))
+      ? Math.max(Math.floor(rows * tileSize(width, columns) + (rows - 1) * GAP), Math.floor(stageHeight))
       : 0,
   );
 

@@ -52,13 +52,23 @@ describe('MediaGrid — column count', () => {
     expect(tiles(container)).toHaveLength(cols * 3);
   });
 
-  it('sizes the columns from the height in full screen', () => {
-    // 1280 × 800 → 5 columns (see layout.test.js).
+  it('adds rows in the chat card once Preview has grown the stage', () => {
+    // 720 px → 6 columns of 118.3 px; 3 rows by default, 4 in a 490 px stage.
+    const grown = render(
+      MediaGrid,
+      makeProps({ matches: makeMatches(100), width: 720, stageHeight: 490 }),
+    );
+    expect(tiles(grown.container)).toHaveLength(24);
+  });
+
+  it('keeps the chat-card tile size in full screen and adds rows', () => {
+    // 1280 px → 11 columns of 114.5 px; 672 px high → 5 rows (see layout.test.js).
     const { container } = render(
       MediaGrid,
-      makeProps({ matches: makeMatches(40), width: 1280, fullscreenHeight: 800 }),
+      makeProps({ matches: makeMatches(100), width: 1280, stageHeight: 672 }),
     );
-    expect(tiles(container)).toHaveLength(15);
+    expect(tiles(container)).toHaveLength(55);
+    expect(container.querySelector('.grid').style.getPropertyValue('--cols')).toBe('11');
   });
 });
 
