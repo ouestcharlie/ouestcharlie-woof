@@ -101,4 +101,32 @@ describe('dayBands', () => {
   it('returns no bands for an empty page', () => {
     expect(dayBands([], 4)).toEqual([]);
   });
+
+  it('reads day changes in display order, so a descending page gets labels too', () => {
+    // Reverse-chronological display order (81b's descending sort): the
+    // newest day first. dayBands must not assume ascending order — a day
+    // change is simply "this tile's day differs from the one before it" in
+    // whatever order the page hands it.
+    const matches = [
+      ...Array.from({ length: 2 }, () => match('2026-06-15T10:00:00')),
+      ...Array.from({ length: 2 }, () => match('2026-06-14T10:00:00')),
+    ];
+    const bands = dayBands(matches, 2); // 2 rows of 2
+    expect(bands[0]).toEqual([{ col: 0, label: expect.stringContaining('Jun 15') }]);
+    expect(bands[1]).toEqual([{ col: 0, label: expect.stringContaining('Jun 14') }]);
+  });
+
+  it('labels every row past the first 3 (a taller stage or full screen)', () => {
+    const matches = [
+      ...Array.from({ length: 2 }, () => match('2026-06-14T10:00:00')), // row 0
+      ...Array.from({ length: 2 }, () => match('2026-06-15T10:00:00')), // row 1
+      ...Array.from({ length: 2 }, () => match('2026-06-16T10:00:00')), // row 2
+      ...Array.from({ length: 2 }, () => match('2026-06-17T10:00:00')), // row 3
+      ...Array.from({ length: 2 }, () => match('2026-06-18T10:00:00')), // row 4
+    ];
+    const bands = dayBands(matches, 2);
+    expect(bands).toHaveLength(5);
+    expect(bands[3]).toEqual([{ col: 0, label: expect.stringContaining('Jun 17') }]);
+    expect(bands[4]).toEqual([{ col: 0, label: expect.stringContaining('Jun 18') }]);
+  });
 });

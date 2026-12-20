@@ -115,6 +115,15 @@ describe('inline height', () => {
       .toBeCloseTo(ROWS * (tile + BAND_HEIGHT) + (ROWS - 1) * 2, 5);
     expect(inlineGridHeight(720, BAND_HEIGHT)).toBeGreaterThan(inlineGridHeight(720));
   });
+
+  it('grows by exactly ROWS × 24 px over the no-headings height', () => {
+    // The tile term is identical with and without the band (same width, same
+    // ROWS, same GAP), so the whole difference is the band added ROWS times.
+    for (const width of [340, 720, 1280, 4000]) {
+      expect(inlineGridHeight(width, BAND_HEIGHT) - inlineGridHeight(width))
+        .toBeCloseTo(ROWS * BAND_HEIGHT, 5);
+    }
+  });
 });
 
 describe('inline stage height', () => {

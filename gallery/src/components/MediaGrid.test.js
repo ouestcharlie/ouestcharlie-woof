@@ -287,6 +287,38 @@ describe('MediaGrid — day headings', () => {
     );
     expect(container.querySelectorAll('.band')).toHaveLength(3);
   });
+
+  it('renders one band per row for more than 3 rows (a taller stage)', () => {
+    // 720 px → 6 columns of 118.3 px; with a 24 px band each row's footprint
+    // is 142.3 + 2 px gap. A 600 px stage fits 4 band+row pairs, not just 3
+    // (3 × 144.3 = 433, 4 × 144.3 = 577).
+    const matches = makeDatedMatches(Array.from({ length: 24 }, () => '2026-06-14T10:00:00'));
+    const { container } = render(
+      MediaGrid,
+      makeProps({ matches, sortBy: 'dateTaken', stageHeight: 600 }),
+    );
+    expect(container.querySelectorAll('.band').length).toBeGreaterThan(3);
+    expect(container.querySelectorAll('.band')).toHaveLength(
+      container.querySelectorAll('.grid').length,
+    );
+  });
+
+  it('follows the reversed (descending) display order after 81b reverse-sort', () => {
+    // Reversing keeps sort.by = 'dateTaken' and only flips the matches'
+    // order; bands must recompute from the new display order, not stick to
+    // the original ascending labels.
+    const matches = makeDatedMatches([
+      '2026-06-15T10:00:00', '2026-06-15T11:00:00', '2026-06-15T12:00:00',
+      '2026-06-14T09:00:00', '2026-06-14T10:00:00', '2026-06-14T11:00:00',
+    ]);
+    const { container } = render(MediaGrid, makeProps({ matches, sortBy: 'dateTaken' }));
+    const labels = container.querySelectorAll('.band-label');
+    expect(labels).toHaveLength(2);
+    // 3 columns of room each (6 total columns): long format applies.
+    expect(labels[0].textContent).toContain('June 15');
+    expect(labels[1].textContent).toContain('June 14');
+    expect(labels[1].style.gridColumn).toMatch(/^4/);
+  });
 });
 
 describe('MediaGrid — loading state', () => {
