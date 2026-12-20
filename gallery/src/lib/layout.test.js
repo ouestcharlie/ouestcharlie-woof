@@ -109,14 +109,14 @@ describe('inline height', () => {
 
   it('adds the band height to every row when headings are on', () => {
     // Same 720 px → 6 columns, tile = 118.33, as the no-headings case above,
-    // now with a 24 px band stacked above each of the 3 rows.
+    // now with a BAND_HEIGHT band counted above each of the 3 rows.
     const tile = 118.33333333333333;
     expect(inlineGridHeight(720, BAND_HEIGHT))
       .toBeCloseTo(ROWS * (tile + BAND_HEIGHT) + (ROWS - 1) * 2, 5);
     expect(inlineGridHeight(720, BAND_HEIGHT)).toBeGreaterThan(inlineGridHeight(720));
   });
 
-  it('grows by exactly ROWS × 24 px over the no-headings height', () => {
+  it('grows by exactly ROWS × BAND_HEIGHT over the no-headings height', () => {
     // The tile term is identical with and without the band (same width, same
     // ROWS, same GAP), so the whole difference is the band added ROWS times.
     for (const width of [340, 720, 1280, 4000]) {

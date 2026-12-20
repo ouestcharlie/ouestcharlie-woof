@@ -252,13 +252,31 @@ describe('MediaGrid — day headings', () => {
     expect(container.querySelectorAll('.band-label')).toHaveLength(0);
   });
 
-  it('renders one band element per rendered row when sorted by dateTaken', () => {
+  it('shows a band only above rows where a day starts', () => {
     const matches = makeDatedMatches(Array.from({ length: 12 }, () => '2026-06-14T10:00:00'));
     const { container } = render(MediaGrid, makeProps({ matches, sortBy: 'dateTaken' }));
-    // 720 px → 6 columns × 3 rows: one .band element per row, even if empty.
-    expect(container.querySelectorAll('.band')).toHaveLength(3);
-    // Only the first row's band actually carries a label (one day on the page).
+    // 720 px → 6 columns × 3 rows, one day: only the first row has a band;
+    // the empty bands of rows 2 and 3 collapse.
+    expect(container.querySelectorAll('.grid')).toHaveLength(3);
+    expect(container.querySelectorAll('.band')).toHaveLength(1);
     expect(container.querySelectorAll('.band-label')).toHaveLength(1);
+  });
+
+  it('shows a band above a later row when a new day starts in it', () => {
+    // Row 1: June 14; row 2: June 14 then June 15 from its 3rd tile.
+    const days = [
+      ...Array.from({ length: 8 }, () => '2026-06-14T10:00:00'),
+      ...Array.from({ length: 4 }, () => '2026-06-15T10:00:00'),
+    ];
+    const { container } = render(
+      MediaGrid,
+      makeProps({ matches: makeDatedMatches(days), sortBy: 'dateTaken' }),
+    );
+    const grids = [...container.querySelectorAll('.grid')];
+    const bands = [...container.querySelectorAll('.band')];
+    expect(bands).toHaveLength(2);
+    // Each band sits right before the row it heads.
+    expect(bands[1].nextElementSibling).toBe(grids[1]);
   });
 
   it('labels the column where a new day starts mid-row', () => {
@@ -280,27 +298,28 @@ describe('MediaGrid — day headings', () => {
     expect(tiles(container)).toHaveLength(PAGE_SIZE);
   });
 
-  it('reserves the band row even while loading', () => {
+  it('shows no bands while loading (the days are not known yet)', () => {
     const { container } = render(
       MediaGrid,
       makeProps({ loading: true, pageMap: null, sortBy: 'dateTaken' }),
     );
-    expect(container.querySelectorAll('.band')).toHaveLength(3);
+    expect(container.querySelectorAll('.band')).toHaveLength(0);
+    expect(container.querySelectorAll('.grid')).toHaveLength(3);
   });
 
-  it('renders one band per row for more than 3 rows (a taller stage)', () => {
-    // 720 px → 6 columns of 118.3 px; with a 24 px band each row's footprint
-    // is 142.3 + 2 px gap. A 600 px stage fits 4 band+row pairs, not just 3
-    // (3 × 144.3 = 433, 4 × 144.3 = 577).
-    const matches = makeDatedMatches(Array.from({ length: 24 }, () => '2026-06-14T10:00:00'));
+  it('counts a band for every row in a taller stage, shown or not', () => {
+    // 720 px → 6 columns of 118.3 px; with a 30 px band each row's footprint
+    // is 148.3 + 2 px gap. A 600 px stage fits 4 rows (4 × 148.3 + 3 × 2 =
+    // 599.2), not 5, whether or not the bands are shown.
+    const days = Array.from({ length: 24 }, (_, i) => `2026-06-${String(10 + Math.floor(i / 6)).padStart(2, '0')}T10:00:00`);
     const { container } = render(
       MediaGrid,
-      makeProps({ matches, sortBy: 'dateTaken', stageHeight: 600 }),
+      makeProps({ matches: makeDatedMatches(days), sortBy: 'dateTaken', stageHeight: 600 }),
     );
-    expect(container.querySelectorAll('.band').length).toBeGreaterThan(3);
-    expect(container.querySelectorAll('.band')).toHaveLength(
-      container.querySelectorAll('.grid').length,
-    );
+    expect(container.querySelectorAll('.grid')).toHaveLength(4);
+    expect(tiles(container)).toHaveLength(24);
+    // A new day at the start of every row: every row has its band.
+    expect(container.querySelectorAll('.band')).toHaveLength(4);
   });
 
   it('follows the reversed (descending) display order after 81b reverse-sort', () => {

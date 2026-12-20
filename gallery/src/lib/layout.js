@@ -26,9 +26,13 @@ export const MIN_COLUMNS = 3;
 // Fixed heights of the toolbar above the grid and the pager footer below it.
 export const TOOLBAR_HEIGHT = 64;
 export const FOOTER_HEIGHT = 64;
-// Height of the day-heading band reserved above every row when the result is
-// sorted by date taken. Always 0 (no band) otherwise.
-export const BAND_HEIGHT = 24;
+// Height of the day-heading band counted above every row when the result is
+// sorted by date taken (0 otherwise): the row count and the page size always
+// reserve it, so paging never depends on the days on a page. Only rows where
+// a day starts show their band; the others collapse, and the room they leave
+// stays below the rows. The label sits at the band's bottom, close to the
+// photos it heads, with the space above it.
+export const BAND_HEIGHT = 30;
 
 /**
  * Height of one row's footprint: the tile plus its heading band (0 when

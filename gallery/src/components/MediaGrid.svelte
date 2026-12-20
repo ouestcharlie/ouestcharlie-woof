@@ -155,20 +155,20 @@
 
 <div class="rows" style="min-height: {rowsHeight}px">
   {#each { length: rows } as _, r (r)}
-    {#if headingsOn}
-      <!-- Always rendered (even empty) so the page height stays constant. -->
+    {#if headingsOn && !loading && rowBand(r).length > 0}
+      <!-- Only rows where a day starts show a band; the row count reserves
+           one for every row (gridRows), so collapsing the others never
+           changes the page size, and the room they leave stays below. -->
       <div class="band" style="height: {bandHeight}px; --cols: {columns}">
-        {#if !loading}
-          {#each rowBand(r) as entry, i (entry.col)}
-            <span
-              class="band-label"
-              class:band-divider={entry.col > 0}
-              role="heading"
-              aria-level="2"
-              style="grid-column: {entry.col + 1} / span {bandSpan(r, i)}"
-            >{entry.label}</span>
-          {/each}
-        {/if}
+        {#each rowBand(r) as entry, i (entry.col)}
+          <span
+            class="band-label"
+            class:band-divider={entry.col > 0}
+            role="heading"
+            aria-level="2"
+            style="grid-column: {entry.col + 1} / span {bandSpan(r, i)}"
+          >{entry.label}</span>
+        {/each}
       </div>
     {/if}
     <div class="grid" style="--cols: {columns}">
@@ -249,9 +249,10 @@
     align-content: start;
   }
 
-  /* Day heading band, above every row. Reuses the same column tracks as the
-     tile row below it so a label lines up with the tile where its day
-     starts. */
+  /* Day heading band, above a row where a day starts. Reuses the same column
+     tracks as the tile row below it so a label lines up with the tile where
+     its day starts. The label sits at the bottom, just above its photos, so
+     the space above separates it from the row before. */
   .band {
     display: grid;
     grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
@@ -259,9 +260,9 @@
 
   .band-label {
     min-width: 0;
-    padding: 0 8px;
+    padding: 0 8px 4px;
     display: flex;
-    align-items: center;
+    align-items: flex-end;
     font-size: var(--font-text-xs-size, 12px);
     font-weight: var(--font-weight-semibold, 600);
     color: var(--color-text-secondary);
