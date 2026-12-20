@@ -26,6 +26,8 @@
     inlineStageHeight,
     displayedAspectRatio,
   } from './lib/layout.js';
+  import { PageCache } from './lib/pageCache.js';
+  import { pageOf, totalServerPages } from './lib/pagination.js';
 
   let sessionId = $state(null);
   let matches = $state([]);
@@ -46,6 +48,20 @@
   let loading = $state(true);
   let serverPageLoading = $state(false);
   let selectedIndex = $state(null);
+
+  // Cache of recently-fetched server pages, for the Preview thumbnail strip
+  // (which shows neighbor items that may live on an adjacent server page).
+  // Belongs to the current session id alone: cleared on every new search
+  // result and on every 81b sort reversal (a derived session id), so a
+  // stale cache never serves — or even just displays stale thumbnails for —
+  // items of a different session.
+  const pageCache = new PageCache();
+  // Bumped on every pageCache mutation so effects/derived values that read
+  // from it (a plain class instance, outside Svelte's reactivity) re-run.
+  let pageCacheVersion = $state(0);
+  // Thumbnails per side the strip currently renders (the larger of the two
+  // sides' measured widths) — the prefetch window radius *k*.
+  let thumbsPerSide = $state(0);
   let mcpApp = $state(null);
   let mcpReady = $state(false); // true once app.connect() resolves
   let isFullscreen = $state(false);
@@ -142,6 +158,13 @@
       tallestRatio = 0;
     }
     selectedIndex = matches.length > 0 ? 0 : null;
+    // New session (new search, or a sort reversal's derived session id):
+    // start the thumbnail-strip cache empty rather than carrying over pages
+    // that belong to a different session (and, server-side, a different
+    // recent-pages window — see gallery_session_manager.SessionHandler).
+    pageCache.clear();
+    pageCache.set(page, matches);
+    pageCacheVersion += 1;
   }
 
   // Load a gallery session by its session id and apply it, mapping failures to the
@@ -227,6 +250,8 @@
       const data = await fetchResultsPage(sessionId, page);
       matches = data.matches ?? [];
       serverPage = page;
+      pageCache.set(page, matches);
+      pageCacheVersion += 1;
       // Keep the selection inside the new page until the caller picks an item.
       if (selectedIndex !== null) {
         selectedIndex = matches.length ? Math.min(selectedIndex, matches.length - 1) : null;
@@ -240,6 +265,80 @@
       serverPageLoading = false;
     }
   }
+
+  // Preview's own page-crossing (prev/next, stepping past the loaded page's
+  // last/first item): consults the cache first, since the thumbnail strip's
+  // prefetch has usually already loaded the neighbor, avoiding a redundant
+  // network round trip for a page the strip just fetched moments ago.
+  // MediaGrid keeps calling fetchServerPage directly (unchanged by the strip).
+  async function fetchServerPageForPreview(page) {
+    if (!sessionId) return false;
+    const cached = pageCache.get(page);
+    if (cached) {
+      matches = cached;
+      serverPage = page;
+      if (selectedIndex !== null) {
+        selectedIndex = matches.length ? Math.min(selectedIndex, matches.length - 1) : null;
+      }
+      error = null;
+      return true;
+    }
+    return fetchServerPage(page);
+  }
+
+  // Select an item by its absolute index across the whole result — the
+  // thumbnail strip's click handler. May land on a different server page
+  // than the current one; that page is already cached (prefetched) in the
+  // common case, so this only falls back to a network fetch otherwise.
+  async function selectAbsolute(absIndex) {
+    if (!pageMap) return;
+    const { serverPage: targetPage, indexInPage } = pageOf(pageMap, absIndex);
+    if (targetPage === serverPage) {
+      selectedIndex = indexInPage;
+      return;
+    }
+    const cached = pageCache.get(targetPage);
+    if (cached) {
+      matches = cached;
+      serverPage = targetPage;
+      selectedIndex = indexInPage;
+      return;
+    }
+    if (await fetchServerPage(targetPage)) {
+      selectedIndex = indexInPage;
+    }
+  }
+
+  // Prefetch a neighbor server page into the cache without disturbing the
+  // current page or selection — a failed prefetch just leaves that
+  // neighbor's thumbnails as loading skeletons; stepping there normally
+  // (fetchServerPage) retries it.
+  async function prefetchPage(page) {
+    if (!sessionId || pageCache.has(page)) return;
+    try {
+      const data = await fetchResultsPage(sessionId, page);
+      pageCache.set(page, data.matches ?? []);
+      pageCacheVersion += 1;
+    } catch {
+      // Best-effort — see above.
+    }
+  }
+
+  // When the selection is within `thumbsPerSide` items of either end of its
+  // server page, prefetch the neighbor page so the strip can show items
+  // across the boundary. Never touches the current page or selection.
+  $effect(() => {
+    if (view !== 'preview' || selectedIndex === null || !pageMap) return;
+    const k = thumbsPerSide;
+    if (k <= 0) return;
+    const total = totalServerPages(pageMap);
+    if (selectedIndex < k && serverPage > 0) {
+      prefetchPage(serverPage - 1);
+    }
+    if (selectedIndex >= matches.length - k && serverPage + 1 < total) {
+      prefetchPage(serverPage + 1);
+    }
+  });
 
   onDestroy(() => window.removeEventListener('keydown', onKeydown));
 
@@ -423,10 +522,15 @@
           {serverPage}
           {pageMap}
           {error}
-          onFetchServerPage={fetchServerPage}
+          onFetchServerPage={fetchServerPageForPreview}
           onNavigate={(i) => (selectedIndex = i)}
           {previewUrl}
           {videoUrl}
+          {pageCache}
+          {pageCacheVersion}
+          {thumbnailTile}
+          onSelectAbsolute={selectAbsolute}
+          onThumbsPerSide={(n) => (thumbsPerSide = n)}
         />
       </div>
     {/if}

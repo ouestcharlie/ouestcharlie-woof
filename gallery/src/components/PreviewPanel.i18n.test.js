@@ -26,6 +26,16 @@ function makeProps() {
   };
 }
 
+function makePropsWithStrip() {
+  return {
+    ...makeProps(),
+    pageMap: [{ pageSize: 10, pageCount: 1, totalCount: 3 }],
+    pageCache: { itemAt: () => null },
+    thumbnailTile: () => null,
+    onSelectAbsolute: vi.fn(),
+  };
+}
+
 // Restore the base locale so other suites are unaffected.
 afterEach(() => setLocale(baseLocale, { reload: false }));
 
@@ -48,5 +58,20 @@ describe('PreviewPanel — localized details panel', () => {
     expect(getByText('Information')).toBeInTheDocument();
     expect(getByText('Camera')).toBeInTheDocument();
     expect(getByText('Location')).toBeInTheDocument();
+  });
+});
+
+describe('PreviewPanel — localized thumbnail strip group label', () => {
+  it('translates the strip group label to French', async () => {
+    setLocale('fr', { reload: false });
+    const { getAllByRole } = render(PreviewPanel, makePropsWithStrip());
+    const groups = getAllByRole('group', { name: 'Navigation des photos' });
+    expect(groups.length).toBeGreaterThan(0);
+  });
+
+  it('shows the English label by default', async () => {
+    const { getAllByRole } = render(PreviewPanel, makePropsWithStrip());
+    const groups = getAllByRole('group', { name: 'Photo navigation' });
+    expect(groups.length).toBeGreaterThan(0);
   });
 });

@@ -13,6 +13,7 @@ import {
   MAX_STAGE_GROWTH,
   TOOLBAR_HEIGHT,
   FOOTER_HEIGHT,
+  thumbsPerSide,
 } from './layout.js';
 
 describe('chatColumns', () => {
@@ -141,5 +142,25 @@ describe('displayedAspectRatio', () => {
     expect(displayedAspectRatio(null)).toBeNull();
     expect(displayedAspectRatio({ width: 4000 })).toBeNull();
     expect(displayedAspectRatio({ height: 0, width: 0, orientation: 6 })).toBeNull();
+  });
+});
+
+describe('thumbsPerSide', () => {
+  it('fits as many 44px thumbnails (2px gap) as the width allows', () => {
+    // floor((138 + 2) / 46) = 3
+    expect(thumbsPerSide(138)).toBe(3);
+  });
+
+  it('returns 0 below one thumbnail width (narrow view)', () => {
+    expect(thumbsPerSide(30)).toBe(0);
+    expect(thumbsPerSide(0)).toBe(0);
+  });
+
+  it('returns exactly 1 when just enough room for one thumbnail', () => {
+    expect(thumbsPerSide(44)).toBe(1);
+  });
+
+  it('never goes negative for a negative width', () => {
+    expect(thumbsPerSide(-10)).toBe(0);
   });
 });

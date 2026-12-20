@@ -68,13 +68,19 @@ _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
 def _session_matches(session: Any) -> list[dict[str, Any]]:
     """All match records reachable from *session*, including chained sub-sessions.
 
-    A merged (chained) session keeps its first page in ``matches`` and the rest in
-    ``chainedSessions``; the union is the set of files the user was shown.
+    A merged (chained) session keeps its first sub-session's state in ``matches``/
+    ``recentPages`` and the rest in ``chainedSessions``; the union of each
+    sub-session's own recently-fetched server pages is the set of files the user
+    may still be shown (current page, plus the thumbnail-strip prefetch window).
+    A plain session's ``recent_matches`` already covers that window on its own.
     """
-    collected = list(session.matches)
-    for sub in getattr(session, "chainedSessions", []) or []:
-        collected.extend(sub.matches)
-    return collected
+    chained = getattr(session, "chainedSessions", None) or None
+    if chained:
+        collected: list[dict[str, Any]] = []
+        for sub in chained:
+            collected.extend(sub.recent_matches)
+        return collected
+    return list(session.recent_matches)
 
 
 def _media_in_session(session: Any, library: str, rest: str) -> bool:

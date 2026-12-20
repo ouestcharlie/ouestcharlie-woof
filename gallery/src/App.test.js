@@ -572,3 +572,163 @@ describe('App — reverse sort order', () => {
     expect(getByLabelText('Preview')).toHaveAttribute('aria-pressed', 'true');
   });
 });
+
+// -----------------------------------------------------------------------
+
+describe('App — thumbnail-strip prefetch and page cache', () => {
+  beforeEach(() => setUrlToken('ptok'));
+  afterEach(() => vi.restoreAllMocks());
+
+  it('prefetches the next server page near the end of the current one without changing the selection', async () => {
+    const pm = [{ pageSize: JSDOM_PAGE_SIZE, pageCount: 2, totalCount: 2 * JSDOM_PAGE_SIZE }];
+    const session = makeSession({ matches: makeMatches(JSDOM_PAGE_SIZE), pageMap: pm });
+    const page1 = makeSession({ matches: makeMatches(JSDOM_PAGE_SIZE), pageMap: pm });
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(session) }) // initial
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(page1) }); // prefetch of page 1
+
+    const { getByLabelText, getByText } = render(App);
+    await waitFor(() => expect(getByLabelText('Preview')).toBeEnabled());
+    await fireEvent.click(getByLabelText('Preview'));
+    await waitFor(() => expect(getByText('1 of 30')).toBeTruthy());
+
+    // Step close to the end of the 15-item page (test-setup.js mocks
+    // clientWidth=652 → thumbsPerSide = 14, so index 1 is already "near the
+    // end" of a 15-item page) — far from actually crossing it.
+    await fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await waitFor(() =>
+      expect(global.fetch).toHaveBeenCalledWith('http://localhost/gallery/ptok/results/page/1'),
+    );
+    // The selection itself did not move past the explicit step.
+    await waitFor(() => expect(getByText('2 of 30')).toBeTruthy());
+  });
+
+  it('does not re-fetch a server page the strip has already cached, crossing back into it', async () => {
+    // Server page 0 is cached from the initial load; after Grid's "Next"
+    // crosses to page 1 (which the cache also picks up), Preview stepping
+    // back across the boundary must use the cache, not a third network call.
+    const pm = [{ pageSize: JSDOM_PAGE_SIZE, pageCount: 2, totalCount: 2 * JSDOM_PAGE_SIZE }];
+    const session = makeSession({ matches: makeMatches(JSDOM_PAGE_SIZE), pageMap: pm });
+    const page1 = makeSession({ matches: makeMatches(JSDOM_PAGE_SIZE), pageMap: pm });
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(session) }) // initial
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(page1) }); // Next page (Grid)
+
+    const { getByLabelText, getByText } = render(App);
+    await waitFor(() => expect(getByLabelText('Next page')).toBeEnabled());
+    await fireEvent.click(getByLabelText('Next page'));
+    await waitFor(() =>
+      expect(global.fetch).toHaveBeenCalledWith('http://localhost/gallery/ptok/results/page/1'),
+    );
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+
+    await fireEvent.click(getByLabelText('Preview'));
+    await waitFor(() => expect(getByText('16 of 30')).toBeTruthy());
+
+    // Step back across the server-page boundary from its first item.
+    await fireEvent.keyDown(window, { key: 'ArrowLeft' });
+    await waitFor(() => expect(getByText('15 of 30')).toBeTruthy());
+
+    // No third network call — page 0 was already cached from the initial load.
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('a new search starts with an empty cache (no stale page from a previous session)', async () => {
+    setUrlToken('ptok');
+    const pm = [{ pageSize: JSDOM_PAGE_SIZE, pageCount: 2, totalCount: 2 * JSDOM_PAGE_SIZE }];
+    const session = makeSession({ matches: makeMatches(JSDOM_PAGE_SIZE), pageMap: pm });
+    const page1 = makeSession({ matches: makeMatches(JSDOM_PAGE_SIZE), pageMap: pm });
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(session) })
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(page1) });
+
+    const first = render(App);
+    const { getByLabelText, getByText } = first;
+    await waitFor(() => expect(getByLabelText('Preview')).toBeEnabled());
+    await fireEvent.click(getByLabelText('Preview'));
+    await waitFor(() => expect(getByText('1 of 30')).toBeTruthy());
+    // Prefetch page 1 into the cache.
+    await fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await waitFor(() =>
+      expect(global.fetch).toHaveBeenCalledWith('http://localhost/gallery/ptok/results/page/1'),
+    );
+    // Unmount before mounting a second App — both would otherwise listen on
+    // the same window keydown events.
+    first.unmount();
+
+    // A brand-new search (new session id): nothing reuses the old cache.
+    const otherSession = makeSession({ matches: makeMatches(JSDOM_PAGE_SIZE), pageMap: pm });
+    const otherPage1 = makeSession({ matches: makeMatches(JSDOM_PAGE_SIZE), pageMap: pm });
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(otherSession) })
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(otherPage1) });
+    setUrlToken('other-tok');
+    // loadGallery is only invoked from onMount/path parsing; simulate a new
+    // search the way the MCP tool-result path does, by re-rendering App.
+    const second = render(App);
+    await waitFor(() => expect(second.getByLabelText('Preview')).toBeEnabled());
+    await fireEvent.click(second.getByLabelText('Preview'));
+    await waitFor(() => expect(second.getByText('1 of 30')).toBeTruthy());
+    await fireEvent.keyDown(window, { key: 'ArrowRight' });
+    // The new session must hit the network for its own page 1 — it cannot
+    // have been satisfied by the old session's cached page 1.
+    await waitFor(() =>
+      expect(global.fetch).toHaveBeenCalledWith('http://localhost/gallery/other-tok/results/page/1'),
+    );
+  });
+
+  it('a reverse (derived session id) starts with its own empty cache', async () => {
+    setUrlToken('rtok2');
+    const pm = [{ pageSize: JSDOM_PAGE_SIZE, pageCount: 2, totalCount: 2 * JSDOM_PAGE_SIZE }];
+    const original = makeSession({
+      matches: makeMatches(JSDOM_PAGE_SIZE),
+      pageMap: pm,
+      sort: { by: 'dateTaken', order: 'desc', reversible: true },
+    });
+    const originalPage1 = makeSession({
+      matches: makeMatches(JSDOM_PAGE_SIZE),
+      pageMap: pm,
+      sort: { by: 'dateTaken', order: 'desc', reversible: true },
+    });
+    const reversed = makeSession({
+      matches: makeMatches(JSDOM_PAGE_SIZE),
+      pageMap: pm,
+      sort: { by: 'dateTaken', order: 'asc', reversible: true },
+    });
+    const reversedPage1 = makeSession({
+      matches: makeMatches(JSDOM_PAGE_SIZE),
+      pageMap: pm,
+      sort: { by: 'dateTaken', order: 'asc', reversible: true },
+    });
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(original) }) // initial
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(originalPage1) }) // prefetch page 1
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () => Promise.resolve({ session_id: 'rtok2-rev', ...reversed }),
+      }) // reverse
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(reversedPage1) }); // reversed's own page 1
+
+    const { getByLabelText, getByText } = render(App);
+    await waitFor(() => expect(getByLabelText('Preview')).toBeEnabled());
+    await fireEvent.click(getByLabelText('Preview'));
+    await waitFor(() => expect(getByText('1 of 30')).toBeTruthy());
+    await fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await waitFor(() =>
+      expect(global.fetch).toHaveBeenCalledWith('http://localhost/gallery/rtok2/results/page/1'),
+    );
+
+    await fireEvent.click(getByLabelText(/Sort order/));
+    await waitFor(() =>
+      expect(getByLabelText('Sort order: Newest first. Reverse the order')).toBeTruthy(),
+    );
+    await fireEvent.keyDown(window, { key: 'ArrowRight' });
+    // The reversed session's own page 1 must be fetched — the original
+    // session's cached page 1 (a different session) cannot serve it.
+    await waitFor(() =>
+      expect(global.fetch).toHaveBeenCalledWith(
+        'http://localhost/gallery/rtok2-rev/results/page/1',
+      ),
+    );
+  });
+});

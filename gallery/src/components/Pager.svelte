@@ -5,6 +5,13 @@
    * view never changes height: when `hidden` it keeps its space but is
    * invisible, and an `error` takes the place of the controls.
    *
+   * `before` and `after` are optional snippets placed on either side of the
+   * controls (e.g. Preview's thumbnail strip); `MediaGrid` passes neither, so
+   * its footer is unchanged. Both flex to fill the remaining width and are
+   * hidden together with the controls (`hidden`) and omitted entirely when
+   * `error` replaces the controls — a strip makes no sense without the item
+   * it would be centered on.
+   *
    * @type {{
    *   label: string,
    *   previousLabel: string,
@@ -15,6 +22,8 @@
    *   onNext: () => void,
    *   hidden?: boolean,
    *   error?: string | null,
+   *   before?: import('svelte').Snippet | null,
+   *   after?: import('svelte').Snippet | null,
    * }}
    */
   let {
@@ -27,15 +36,29 @@
     onNext,
     hidden = false,
     error = null,
+    before = null,
+    after = null,
   } = $props();
+
+  // Imperative focus targets for the strip: after a thumbnail click removes
+  // the clicked item from the strip, focus may need to land on the pager
+  // button on that side instead (see NavStrip).
+  let prevBtnEl = $state(null);
+  let nextBtnEl = $state(null);
+  export function focusPrevious() { prevBtnEl?.focus(); }
+  export function focusNext() { nextBtnEl?.focus(); }
 </script>
 
 <footer class="pager">
   {#if error}
     <p class="error" role="status">{error}</p>
   {:else}
+    {#if before}
+      <div class="side" class:hidden aria-hidden={hidden}>{@render before()}</div>
+    {/if}
     <div class="controls" class:hidden aria-hidden={hidden}>
       <button
+        bind:this={prevBtnEl}
         class="round"
         aria-label={previousLabel}
         title={previousLabel}
@@ -48,6 +71,7 @@
       </button>
       <span class="label" aria-live="polite">{label}</span>
       <button
+        bind:this={nextBtnEl}
         class="round"
         aria-label={nextLabel}
         title={nextLabel}
@@ -59,6 +83,9 @@
         </svg>
       </button>
     </div>
+    {#if after}
+      <div class="side" class:hidden aria-hidden={hidden}>{@render after()}</div>
+    {/if}
   {/if}
 </footer>
 
@@ -76,12 +103,26 @@
   }
 
   .controls {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 8px;
   }
 
   .controls.hidden {
+    visibility: hidden;
+  }
+
+  /* Thumbnail-strip slots (before/after the controls): flex-grow equally so
+     the controls stay centered exactly as in Grid (no sides, nothing to
+     grow) — see PreviewPanel's description of the strip's own content. */
+  .side {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .side.hidden {
     visibility: hidden;
   }
 

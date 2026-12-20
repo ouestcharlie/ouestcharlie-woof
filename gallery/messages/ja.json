@@ -70,5 +70,6 @@
   "grid_alt_photo": "写真、{date}",
   "grid_alt_video": "動画、{date}",
   "preview_resize_details": "詳細のサイズを変更",
-  "preview_information": "情報"
+  "preview_information": "情報",
+  "nav_photo_navigation": "写真ナビゲーション"
 }

@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { absolutePageFromMap, totalDisplayPages, itemOffset, displayPageRange } from './pagination.js';
+import {
+  absolutePageFromMap,
+  totalDisplayPages,
+  itemOffset,
+  displayPageRange,
+  totalServerPages,
+  pageOf,
+} from './pagination.js';
 
 describe('totalDisplayPages', () => {
   it('returns 1 for an empty map', () => {
@@ -108,5 +115,49 @@ describe('displayPageRange', () => {
   it('offsets by the server pages before', () => {
     expect(displayPageRange(map, 1, 0, 18, 120)).toEqual({ first: 501, last: 518 });
     expect(displayPageRange(map, 1, 6, 18, 120)).toEqual({ first: 609, last: 620 });
+  });
+});
+
+describe('totalServerPages', () => {
+  it('sums pageCount across map entries', () => {
+    const map = [
+      { pageSize: 500, pageCount: 2, totalCount: 620 },
+      { pageSize: 300, pageCount: 3, totalCount: 900 },
+    ];
+    expect(totalServerPages(map)).toBe(5);
+  });
+
+  it('returns 0 for an empty map', () => {
+    expect(totalServerPages([])).toBe(0);
+  });
+});
+
+describe('pageOf', () => {
+  const map = [{ pageSize: 500, pageCount: 2, totalCount: 620 }];
+
+  it('finds the first item of the first page', () => {
+    expect(pageOf(map, 0)).toEqual({ serverPage: 0, indexInPage: 0 });
+  });
+
+  it('finds the last item of the first page', () => {
+    expect(pageOf(map, 499)).toEqual({ serverPage: 0, indexInPage: 499 });
+  });
+
+  it('crosses into the next server page', () => {
+    expect(pageOf(map, 500)).toEqual({ serverPage: 1, indexInPage: 0 });
+  });
+
+  it('finds the last item of the whole result', () => {
+    expect(pageOf(map, 619)).toEqual({ serverPage: 1, indexInPage: 119 });
+  });
+
+  it('crosses map entries', () => {
+    const chained = [
+      { pageSize: 500, pageCount: 1, totalCount: 500 },
+      { pageSize: 300, pageCount: 2, totalCount: 450 },
+    ];
+    expect(pageOf(chained, 500)).toEqual({ serverPage: 1, indexInPage: 0 });
+    expect(pageOf(chained, 799)).toEqual({ serverPage: 1, indexInPage: 299 });
+    expect(pageOf(chained, 800)).toEqual({ serverPage: 2, indexInPage: 0 });
   });
 });
