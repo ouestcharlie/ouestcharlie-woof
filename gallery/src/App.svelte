@@ -182,14 +182,11 @@
   // thumbnails depend on. Pressing twice returns to the original session: the
   // target order's session id is reused if still alive, falling back to a
   // fresh reverseSession() call otherwise (including on a stale id's 404).
+  // Offered in Grid only, which then shows the first page of the new order.
   async function onReverseSort() {
     if (!sort.reversible || reversing) return;
     reversing = true;
     const targetOrder = sort.order === 'desc' ? 'asc' : 'desc';
-    const pageSize = pageMap?.[0]?.pageSize ?? 0;
-    const total = pageMap?.[0]?.totalCount ?? 0;
-    const hadPreview = view === 'preview' && selectedIndex !== null;
-    const oldPosition = hadPreview ? serverPage * pageSize + selectedIndex : null;
 
     try {
       let targetId = reverseSessionIds[targetOrder];
@@ -209,15 +206,6 @@
       reverseSessionIds = { ...reverseSessionIds, [targetOrder]: targetId };
       initSessionId(targetId);
       applySession(data, targetId, 0, false);
-
-      if (hadPreview) {
-        const newPosition = total - 1 - oldPosition;
-        const newServerPage = pageSize > 0 ? Math.floor(newPosition / pageSize) : 0;
-        const newLocalIndex = pageSize > 0 ? newPosition % pageSize : newPosition;
-        if (newServerPage !== serverPage) await fetchServerPage(newServerPage);
-        selectedIndex = newLocalIndex;
-        view = 'preview';
-      }
     } catch (err) {
       error = m.status_error({ message: err.message });
     } finally {
@@ -349,7 +337,9 @@
   {:else}
     <header class="toolbar">
       <h1>{querySummary || 'OuEstCharlie'}</h1>
-      {#if sort.reversible}
+      <!-- Grid only: the order is a property of the list; Preview shows one
+           item, where reversing makes no sense. -->
+      {#if sort.reversible && view === 'grid'}
         <button
           class="reverse-sort"
           aria-label={m.toolbar_reverse_sort({ label: sortOrderLabel() })}
