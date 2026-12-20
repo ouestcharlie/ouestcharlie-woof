@@ -236,8 +236,10 @@
     }
   }
 
-  // Load another server page. Resolves to true on success, false on failure
-  // (the error then shows in the footer and the selection stays put).
+  // Fetch another server page from the server, always. Resolves to true on
+  // success, false on failure (the error then shows in the footer and the
+  // selection stays put). Views go through loadServerPage, which tries the
+  // cache first.
   async function fetchServerPage(page) {
     if (!sessionId) return false;
     serverPageLoading = true;
@@ -261,12 +263,13 @@
     }
   }
 
-  // Preview's own page-crossing (prev/next, stepping past the loaded page's
-  // last/first item): consults the cache first, since the thumbnail strip's
-  // prefetch has usually already loaded the neighbor, avoiding a redundant
-  // network round trip for a page the strip just fetched moments ago.
-  // MediaGrid keeps calling fetchServerPage directly (unchanged by the strip).
-  async function fetchServerPageForPreview(page) {
+  // Switch to another server page, for both views (Grid paging, Preview
+  // stepping, strip clicks): from the cache when it holds the page (the
+  // strip's prefetch, or a page just left), else from the server. A cache hit
+  // is safe for media: the server keeps the same 3-page window, with the same
+  // eviction rule, updated at the same moments (fetches only), so a cached
+  // page's thumbnails and previews are still served.
+  async function loadServerPage(page) {
     if (!sessionId) return false;
     const cached = pageCache.get(page);
     if (cached) {
@@ -292,14 +295,7 @@
       selectedIndex = indexInPage;
       return;
     }
-    const cached = pageCache.get(targetPage);
-    if (cached) {
-      matches = cached;
-      serverPage = targetPage;
-      selectedIndex = indexInPage;
-      return;
-    }
-    if (await fetchServerPage(targetPage)) {
+    if (await loadServerPage(targetPage)) {
       selectedIndex = indexInPage;
     }
   }
@@ -307,7 +303,7 @@
   // Prefetch a neighbor server page into the cache without disturbing the
   // current page or selection — a failed prefetch just leaves that
   // neighbor's thumbnails as loading skeletons; stepping there normally
-  // (fetchServerPage) retries it.
+  // (loadServerPage) retries it.
   async function prefetchPage(page) {
     if (!sessionId || pageCache.has(page)) return;
     try {
@@ -500,7 +496,7 @@
         {stageHeight}
         {error}
         sortBy={sort.by}
-        onFetchServerPage={fetchServerPage}
+        onFetchServerPage={loadServerPage}
         onSelect={(i) => { selectedIndex = i; view = 'preview'; }}
         onPageSelect={(i) => { selectedIndex = i; }}
       />
@@ -520,7 +516,7 @@
           {serverPage}
           {pageMap}
           {error}
-          onFetchServerPage={fetchServerPageForPreview}
+          onFetchServerPage={loadServerPage}
           onNavigate={(i) => (selectedIndex = i)}
           {previewUrl}
           {videoUrl}

@@ -175,32 +175,33 @@ describe('App — server page navigation', () => {
     await waitFor(() => expect(getByLabelText('Previous page')).toBeEnabled());
   });
 
-  it('fetches previous server page after navigating forward to server page 1', async () => {
+  it('pages back and forth across a server page from the cache, without refetching', async () => {
     const pm = [{ pageSize: 500, pageCount: 2, totalCount: 600 }];
     const session = makeSession({ matches: makeMatches(JSDOM_PAGE_SIZE), pageMap: pm });
     const page1 = makeSession({ matches: makeMatches(JSDOM_PAGE_SIZE), pageMap: pm });
-    const page0 = makeSession({ matches: makeMatches(JSDOM_PAGE_SIZE), pageMap: pm });
 
     global.fetch = vi.fn()
       .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(session) }) // initial
-      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(page1) })   // /page/1
-      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(page0) });  // /page/0
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(page1) });  // /page/1
 
-    const { getByLabelText } = render(App);
+    const { getByLabelText, getByText } = render(App);
     await waitFor(() => expect(getByLabelText('Next page')).toBeEnabled());
 
-    // Navigate forward to server page 1.
+    // Forward to server page 1: not cached yet, fetched.
     await fireEvent.click(getByLabelText('Next page'));
     await waitFor(() =>
       expect(global.fetch).toHaveBeenCalledWith('http://localhost/gallery/tok2/results/page/1'),
     );
+    await waitFor(() => expect(getByText('501–515 of 600')).toBeTruthy());
 
-    // Now on server page 1, localPage 0 — Previous should fetch server page 0.
-    await waitFor(() => expect(getByLabelText('Previous page')).toBeEnabled());
+    // Back to server page 0, then forward to 1 again: both are in the cache.
     await fireEvent.click(getByLabelText('Previous page'));
-    await waitFor(() =>
-      expect(global.fetch).toHaveBeenCalledWith('http://localhost/gallery/tok2/results/page/0'),
-    );
+    await waitFor(() => expect(getByText('1–15 of 600')).toBeTruthy());
+    await fireEvent.click(getByLabelText('Next page'));
+    await waitFor(() => expect(getByText('501–515 of 600')).toBeTruthy());
+
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(global.fetch).not.toHaveBeenCalledWith('http://localhost/gallery/tok2/results/page/0');
   });
 
   it('does not fetch a server page when navigating within the same server page', async () => {
