@@ -30,6 +30,7 @@
    *   active?: boolean,
    *   stageWidth?: number,
    *   stageHeight?: number,
+   *   onShownRatio?: (ratio: number) => void,
    *   serverPage?: number,
    *   pageMap?: Array<{pageSize: number, pageCount: number, totalCount: number}> | null,
    *   onFetchServerPage?: ((page: number) => Promise<boolean | void>) | null,
@@ -45,6 +46,7 @@
     active = true,
     stageWidth = 0,
     stageHeight = 0,
+    onShownRatio = () => {},
     serverPage = 0,
     pageMap = null,
     onFetchServerPage = null,
@@ -67,6 +69,8 @@
   // shownUrl: the last fully-loaded URL, kept visible while the next image loads.
   // jpegUrl becomes shownUrl only once the img fires onload, avoiding flicker.
   let shownUrl = $state(null);
+  // Displayed width ÷ height of the image in shownUrl, from its decoded size.
+  let shownRatio = $state(null);
   let previewLoaded = $state(false);
   // showSpinner is delayed so it only appears if loading takes more than ~300ms.
   let showSpinner = $state(false);
@@ -79,10 +83,46 @@
     spinnerTimer = setTimeout(() => { if (!previewLoaded) showSpinner = true; }, 300);
   });
 
+  // Displayed width ÷ height of the video, from its decoded size (the browser
+  // applies the container's rotation); null until its metadata has loaded.
+  let videoRatio = $state(null);
+  $effect(() => {
+    videoSrc;
+    videoRatio = null;
+  });
+
+  /** Width ÷ height of a decoded image or video, or null when not known. */
+  function decodedRatio(w, h) {
+    return w > 0 && h > 0 ? w / h : null;
+  }
+
+  function onImageLoad(e) {
+    previewLoaded = true;
+    showSpinner = false;
+    shownUrl = jpegUrl;
+    shownRatio = decodedRatio(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight);
+    if (shownRatio) onShownRatio(shownRatio);
+  }
+
+  function onVideoMetadata(e) {
+    videoRatio = decodedRatio(e.currentTarget.videoWidth, e.currentTarget.videoHeight);
+    if (videoRatio) onShownRatio(videoRatio);
+  }
+
   // The stage (viewer) has an explicit px size from App, whatever the item:
   // the footer pager does not move when stepping between items of different
   // shapes. The item box is the largest of its aspect ratio that fits.
-  let aspectRatio = $derived(displayedAspectRatio(match) ?? 1);
+  //
+  // The ratio is the one of what is on screen: the decoded image (or video)
+  // once loaded, so the box, and the caption at its top, always match the
+  // picture even when the item's width/height metadata is stale (e.g. EXIF
+  // size tags not updated after a crop). The metadata is the first guess,
+  // before anything is decoded. While the next photo loads, the previous one
+  // stays on screen and so does its box; both switch when the new one fades in.
+  let metadataRatio = $derived(displayedAspectRatio(match) ?? 1);
+  let aspectRatio = $derived(
+    (isVideo ? videoRatio : shownUrl ? shownRatio : null) ?? metadataRatio,
+  );
   let box = $derived(fitBox(stageWidth, stageHeight, aspectRatio));
 
   // Stepping crosses server pages: past the last item of a loaded page, Next
@@ -179,6 +219,7 @@
           poster={jpegUrl}
           controls
           preload="metadata"
+          onloadedmetadata={onVideoMetadata}
         ></video>
       {:else}
         <!-- Previous image stays visible underneath while the next one loads. -->
@@ -197,7 +238,7 @@
             src={jpegUrl}
             class="preview-img incoming"
             class:loaded={previewLoaded}
-            onload={() => { previewLoaded = true; showSpinner = false; shownUrl = jpegUrl; }}
+            onload={onImageLoad}
             alt={match.filename}
           />
         {/if}

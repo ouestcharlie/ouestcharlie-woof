@@ -124,6 +124,64 @@ describe('PreviewPanel — stage', () => {
   });
 });
 
+describe('PreviewPanel — box from the decoded picture', () => {
+  /** Fire `load` on an <img> whose decoded size is w × h. */
+  async function loadAs(img, w, h) {
+    Object.defineProperty(img, 'naturalWidth', { value: w, configurable: true });
+    Object.defineProperty(img, 'naturalHeight', { value: h, configurable: true });
+    await fireEvent.load(img);
+  }
+
+  const stage = { stageWidth: 600, stageHeight: 400 };
+
+  it('uses the metadata before the image loads, then the decoded size', async () => {
+    // Stale metadata: 4000 × 3000 (4:3) for a picture that is 16:9.
+    const onShownRatio = vi.fn();
+    const { container, getByAltText } = render(PreviewPanel, {
+      props: { ...makeProps([MATCH]), ...stage, onShownRatio },
+    });
+    const box = container.querySelector('.preview-container');
+    expect(parseFloat(box.style.width)).toBeCloseTo(400 * (4 / 3), 6);
+    expect(parseFloat(box.style.height)).toBeCloseTo(400, 6);
+
+    await loadAs(getByAltText('IMG_001.jpg'), 1600, 900);
+    expect(parseFloat(box.style.width)).toBeCloseTo(600, 6);
+    expect(parseFloat(box.style.height)).toBeCloseTo(600 / (16 / 9), 6);
+    expect(onShownRatio).toHaveBeenCalledWith(16 / 9);
+  });
+
+  it('keeps the shown picture\'s box while the next one loads', async () => {
+    const props = { ...makeProps([MATCH, MATCH2]), ...stage };
+    const { container, getByAltText, rerender } = render(PreviewPanel, { props });
+    await loadAs(getByAltText('IMG_001.jpg'), 1600, 900);
+
+    await rerender({ ...props, selectedIndex: 1 });
+    const box = container.querySelector('.preview-container');
+    expect(parseFloat(box.style.height)).toBeCloseTo(600 / (16 / 9), 6);
+
+    // The next picture loads: its own decoded shape (a portrait here).
+    await loadAs(getByAltText('IMG_002.jpg'), 900, 1200);
+    expect(parseFloat(box.style.height)).toBeCloseTo(400, 6);
+    expect(parseFloat(box.style.width)).toBeCloseTo(300, 6);
+  });
+
+  it('sizes a video from its decoded size once its metadata loads', async () => {
+    // Metadata says 1920 × 1080; the decoded stream is a 9:16 portrait.
+    const { container } = render(PreviewPanel, {
+      props: { ...makeProps([VIDEO_MATCH]), ...stage },
+    });
+    const video = container.querySelector('video');
+    const box = container.querySelector('.preview-container');
+    expect(parseFloat(box.style.width)).toBeCloseTo(600, 6);
+
+    Object.defineProperty(video, 'videoWidth', { value: 1080, configurable: true });
+    Object.defineProperty(video, 'videoHeight', { value: 1920, configurable: true });
+    await fireEvent.loadedMetadata(video);
+    expect(parseFloat(box.style.height)).toBeCloseTo(400, 6);
+    expect(parseFloat(box.style.width)).toBeCloseTo(400 * (1080 / 1920), 6);
+  });
+});
+
 describe('PreviewPanel — footer pager', () => {
   it('has no overlay arrows on the image', () => {
     const { container } = render(PreviewPanel, makeProps([MATCH, MATCH2], 0));

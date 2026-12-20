@@ -65,7 +65,9 @@
   // body { height: 100%; overflow: hidden } prevents the SDK's autoResize (ResizeObserver on body)
   // from ever firing. Manually notify the host of the inline height.
   //
-  // Tallest item shown in Preview so far, as height / width (0: none yet).
+  // Tallest item shown in Preview so far, as height / width (0: none yet),
+  // from the item's metadata on selection and from the decoded picture once
+  // loaded (PreviewPanel onShownRatio; metadata can be stale).
   // It only rises, and resets with each new search result: the stage grows to
   // fit a portrait item and never shrinks back, so the footer pager stays
   // under the pointer while stepping through items of mixed shapes.
@@ -321,6 +323,7 @@
           active={view === 'preview'}
           stageWidth={gridWidth}
           {stageHeight}
+          onShownRatio={(ratio) => { if (1 / ratio > tallestRatio) tallestRatio = 1 / ratio; }}
           {serverPage}
           {pageMap}
           {error}
