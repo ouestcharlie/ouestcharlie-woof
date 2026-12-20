@@ -34,6 +34,31 @@ class SessionHandler:
     page: int = 0
     matches: list[Any] = field(default_factory=list)  # Matches of the current server page
 
+    @property
+    def sort(self) -> dict[str, Any]:
+        """This session's sort order, and whether it can be reversed in place.
+
+        Reversing in place would also flip any other gallery card backed by the
+        same session (:meth:`GallerySessionManager.merge` returns a single
+        session unchanged when there is only one to merge) and would replace
+        the matches other cards' thumbnails depend on
+        (``http_server._media_in_session`` scopes media to the session's
+        current server page). So only a plain, single-query session — one with
+        a library, an agent and a ``sort_by`` — is reversible; a
+        :class:`ChainedSessionHandler` or a flattened merge (no library) has no
+        single order to flip.
+        """
+        sort_by = self.queryArgs.get("sort_by")
+        reversible = (
+            type(self) is SessionHandler
+            and self.library is not None
+            and self.agent is not None
+            and sort_by is not None
+        )
+        if not reversible:
+            return {"by": None, "order": None, "reversible": False}
+        return {"by": sort_by, "order": self.queryArgs.get("sort_order"), "reversible": True}
+
     def transfert_object(self) -> dict[str, Any]:
         """Return a JSON-serializable dict representation of this session on the client Gallery."""
         page_count = math.ceil(self.totalCount / self.pageSize) if self.pageSize > 0 else 1
@@ -42,6 +67,7 @@ class SessionHandler:
             "pageMap": [
                 {"pageSize": self.pageSize, "pageCount": page_count, "totalCount": self.totalCount}
             ],
+            "sort": self.sort,
         }
 
     async def fetch_page(self, page: int) -> bool:
@@ -253,3 +279,49 @@ class GallerySessionManager:
 
         self._add_session(merged_session_id, session_data)
         return merged_session_id, session_data
+
+    async def reverse(self, session_id: str) -> tuple[str, SessionHandler] | None:
+        """Build a new session from *session_id* with its sort order flipped.
+
+        The original session is left untouched — reversing in place would flip
+        any other gallery card backed by the same session and would replace
+        the matches its thumbnails depend on (see :attr:`SessionHandler.sort`).
+        Page 0 is fetched fresh from Wally: its reported ``totalCount`` and
+        ``pageSize`` win, since the library may have changed since the original
+        search.
+
+        Returns:
+            ``(session_id, session)`` for the new session, or ``None`` if
+            *session_id* is unknown, not reversible, or the Wally call fails.
+        """
+        session = self._sessions.get(session_id)
+        if session is None:
+            return None
+        if not session.sort["reversible"]:
+            return None
+        assert session.library is not None
+        assert session.agent is not None
+        current_order = session.queryArgs.get("sort_order", "desc")
+        flipped_order = "asc" if current_order == "desc" else "desc"
+        new_query_args = {**session.queryArgs, "sort_order": flipped_order}
+        try:
+            result = await session.agent.call_tool(
+                "wally", "search_photos", {**new_query_args, "page": 0}, session.library
+            )
+        except AgentError as exc:
+            _log.error("reverse(%s) Wally call failed: %s", session_id, exc)
+            return None
+        matches = result.get("matches", [])
+        stamped = [{**m, "library": session.library.name} for m in matches]
+        new_session = SessionHandler(
+            library=session.library,
+            agent=session.agent,
+            queryArgs=new_query_args,
+            pageSize=result.get("pageSize", session.pageSize),
+            totalCount=result.get("totalCount", len(stamped)),
+            page=0,
+            matches=stamped,
+        )
+        new_session_id = secrets.token_urlsafe(16)
+        self._add_session(new_session_id, new_session)
+        return new_session_id, new_session

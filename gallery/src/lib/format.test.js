@@ -12,6 +12,7 @@ import {
   codecUnplayable,
   formatGps,
   truncate,
+  sortFieldKind,
 } from './format.js';
 
 describe('roundTrim', () => {
@@ -218,5 +219,25 @@ describe('hierarchical tags', () => {
       { parent: ['a'], leaves: ['b'], paths: ['a|b'] },
     ]);
     expect(groupTagPaths(undefined)).toEqual([]);
+  });
+});
+
+describe('sortFieldKind', () => {
+  it('maps dateTaken to date', () => {
+    expect(sortFieldKind('dateTaken')).toBe('date');
+  });
+
+  it('maps rating to numeric', () => {
+    expect(sortFieldKind('rating')).toBe('numeric');
+  });
+
+  it('maps filename to text', () => {
+    expect(sortFieldKind('filename')).toBe('text');
+  });
+
+  it('returns null for an unmapped or missing field', () => {
+    expect(sortFieldKind('somethingElse')).toBeNull();
+    expect(sortFieldKind(null)).toBeNull();
+    expect(sortFieldKind(undefined)).toBeNull();
   });
 });

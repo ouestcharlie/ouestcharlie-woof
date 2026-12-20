@@ -13,6 +13,7 @@ path segment, which both authenticates and scopes the request:
   GET  /gallery/{session_id}/html                    — gallery HTML
   GET  /gallery/{session_id}/results                 — JSON session data (matches + metadata)
   GET  /gallery/{session_id}/results/page/{page}     — load 0-indexed Wally page into session
+  POST /gallery/{session_id}/results/reverse         — new session with the sort order flipped
   GET  /gallery/{session_id}/media/thumbnail/{library}/{partition}/{avif_hash}       (to Wally)
   GET  /gallery/{session_id}/media/previews/{library}/{partition}/{content_hash}.jpg (to Wally)
   GET  /gallery/{session_id}/media/video/{library}/{partition}/{content_hash}.mp4    (Wally, Range)
@@ -179,6 +180,19 @@ def build_gallery_app(
 
         return JSONResponse(session.transfert_object())
 
+    async def api_reverse(request: Request) -> Response:
+        session_id = request.path_params["session_id"]
+        session = session_manager.get(session_id)
+        if session is None:
+            return JSONResponse({"error": "not_found"}, status_code=404)
+        if not session.sort["reversible"]:
+            return JSONResponse({"error": "not_reversible"}, status_code=409)
+        result = await session_manager.reverse(session_id)
+        if result is None:
+            return JSONResponse({"error": "not_reversible"}, status_code=409)
+        new_session_id, new_session = result
+        return JSONResponse({"session_id": new_session_id, **new_session.transfert_object()})
+
     async def proxy_media(request: Request) -> Response:
         session_id = request.path_params["session_id"]
         kind = request.path_params["kind"]
@@ -338,6 +352,7 @@ def build_gallery_app(
         Route("/shutdown", shutdown, methods=["POST"]),
         Route("/gallery/{session_id}/html", gallery_html),
         Route("/gallery/{session_id}/results/page/{page}", api_page),
+        Route("/gallery/{session_id}/results/reverse", api_reverse, methods=["POST"]),
         Route("/gallery/{session_id}/results", api_results),
         Route("/gallery/{session_id}/media/{kind}/{library}/{rest:path}", proxy_media),
         Route("/indexing/{session_id}/html", indexing_html),
