@@ -76,6 +76,18 @@ export async function fetchResultsPage(sessionId, page) {
   return response.json();
 }
 
+/**
+ * Reverse a gallery session's sort order, server-side. Returns a new session
+ * id and its data ({ matches, pageMap, sort, ... }) — the original session is
+ * untouched. Callers must switch media URLs over to the new id (initSessionId)
+ * once applied.
+ * @param {string} sessionId
+ */
+export async function reverseSession(sessionId) {
+  const response = await request(`/gallery/${sessionId}/results/reverse`, { method: 'POST' });
+  return response.json();
+}
+
 export async function fetchIndexingStatus(sessionId) {
   const response = await request(`/indexing/${sessionId}/status`);
   return response.json();

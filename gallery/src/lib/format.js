@@ -102,6 +102,29 @@ export function formatGps(gps) {
   return `${Math.abs(lat).toFixed(5)}° ${ns}, ${Math.abs(lon).toFixed(5)}° ${ew}`;
 }
 
+// Sort field → label kind, for the reverse-order toolbar button
+// (App.svelte picks the actual label text per kind and current order).
+const SORT_FIELD_KINDS = {
+  dateTaken: 'date',
+  rating: 'numeric',
+  iso: 'numeric',
+  aperture: 'numeric',
+  focalLength: 'numeric',
+  width: 'numeric',
+  height: 'numeric',
+  duration: 'numeric',
+  filename: 'text',
+};
+
+/**
+ * Kind of label to use for a sort field's current-order button.
+ * @param {string | null | undefined} field
+ * @returns {'date' | 'numeric' | 'text' | null} null when the field is unmapped
+ */
+export function sortFieldKind(field) {
+  return field != null ? (SORT_FIELD_KINDS[field] ?? null) : null;
+}
+
 export function truncate(text, max) {
   if (!text) return null;
   return text.length > max ? `${text.slice(0, max)}…` : text;

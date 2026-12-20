@@ -602,3 +602,125 @@ def test_chained_transfert_object_aggregate_total_in_page_map() -> None:
     total = sum(e["totalCount"] for e in obj["pageMap"])
     assert total == 700
     assert all(e["pageSize"] == _DEFAULT_PAGE_SIZE for e in obj["pageMap"])
+
+
+# ---------------------------------------------------------------------------
+# sort
+# ---------------------------------------------------------------------------
+
+
+def test_sort_reversible_for_plain_session_with_sort_by() -> None:
+    mgr = GallerySessionManager()
+    token = mgr.create(
+        _lib(), _mock_agent(), {"sort_by": "dateTaken", "sort_order": "desc"}, _DEFAULT_PAGE_SIZE
+    )
+    session = mgr.sessions[token]
+    assert session.sort == {"by": "dateTaken", "order": "desc", "reversible": True}
+
+
+def test_sort_not_reversible_without_sort_by() -> None:
+    mgr = GallerySessionManager()
+    token = mgr.create(_lib(), _mock_agent(), {}, _DEFAULT_PAGE_SIZE)
+    session = mgr.sessions[token]
+    assert session.sort == {"by": None, "order": None, "reversible": False}
+
+
+def test_sort_not_reversible_for_chained_session() -> None:
+    mgr = GallerySessionManager()
+    tok_a = _large_session(mgr, "a", 300)
+    tok_b = _large_session(mgr, "b", 400)
+    _, chained = mgr.merge([tok_a, tok_b])
+    assert isinstance(chained, ChainedSessionHandler)
+    assert chained.sort == {"by": None, "order": None, "reversible": False}
+
+
+def test_sort_not_reversible_for_flattened_merge() -> None:
+    mgr, tokens = _manager_with_sessions({"matches": [_match("h1")]}, {"matches": [_match("h2")]})
+    _, merged = mgr.merge(tokens)
+    assert merged.library is None
+    assert merged.sort == {"by": None, "order": None, "reversible": False}
+
+
+def test_transfert_object_includes_sort() -> None:
+    mgr = GallerySessionManager()
+    token = mgr.create(
+        _lib(), _mock_agent(), {"sort_by": "rating", "sort_order": "asc"}, _DEFAULT_PAGE_SIZE
+    )
+    session = mgr.sessions[token]
+    assert session.transfert_object()["sort"] == {
+        "by": "rating",
+        "order": "asc",
+        "reversible": True,
+    }
+
+
+# ---------------------------------------------------------------------------
+# reverse
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_reverse_builds_new_session_with_flipped_order() -> None:
+    mgr = GallerySessionManager()
+    agent = _mock_agent(matches=[_match("h1")])
+    token = mgr.create(
+        _lib(), agent, {"sort_by": "dateTaken", "sort_order": "desc"}, _DEFAULT_PAGE_SIZE, 10
+    )
+    result = await mgr.reverse(token)
+    assert result is not None
+    new_token, new_session = result
+    assert new_token != token
+    assert new_session.queryArgs["sort_order"] == "asc"
+    assert new_session.queryArgs["sort_by"] == "dateTaken"
+    agent.call_tool.assert_called_once_with(
+        "wally",
+        "search_photos",
+        {"sort_by": "dateTaken", "sort_order": "asc", "page": 0},
+        new_session.library,
+    )
+
+
+@pytest.mark.asyncio
+async def test_reverse_leaves_original_session_unchanged() -> None:
+    mgr = GallerySessionManager()
+    agent = _mock_agent(matches=[_match("new1")])
+    token = mgr.create(
+        _lib(),
+        agent,
+        {"sort_by": "dateTaken", "sort_order": "desc"},
+        _DEFAULT_PAGE_SIZE,
+        matches=[_match("orig1")],
+    )
+    original = mgr.sessions[token]
+    await mgr.reverse(token)
+    assert mgr.sessions[token] is original
+    assert original.queryArgs["sort_order"] == "desc"
+    assert original.matches[0]["contentHash"] == "orig1"
+
+
+@pytest.mark.asyncio
+async def test_reverse_uses_wallys_total_count_and_page_size() -> None:
+    mgr = GallerySessionManager()
+    agent = MagicMock()
+    agent.call_tool = AsyncMock(
+        return_value={"matches": [_match("h1")], "totalCount": 42, "pageSize": 123}
+    )
+    token = mgr.create(
+        _lib(), agent, {"sort_by": "dateTaken", "sort_order": "desc"}, _DEFAULT_PAGE_SIZE, 10
+    )
+    _, new_session = await mgr.reverse(token)
+    assert new_session.totalCount == 42
+    assert new_session.pageSize == 123
+
+
+@pytest.mark.asyncio
+async def test_reverse_returns_none_for_unreversible_session() -> None:
+    mgr = GallerySessionManager()
+    token = mgr.create(_lib(), _mock_agent(), {}, _DEFAULT_PAGE_SIZE)
+    assert await mgr.reverse(token) is None
+
+
+@pytest.mark.asyncio
+async def test_reverse_returns_none_for_unknown_session() -> None:
+    mgr = GallerySessionManager()
+    assert await mgr.reverse("no-such-token") is None

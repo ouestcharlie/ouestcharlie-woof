@@ -43,6 +43,7 @@ function makeSession(overrides = {}) {
     matches,
     querySummary: 'test query',
     pageMap: [{ pageSize: 500, pageCount: 1, totalCount: matches.length }],
+    sort: { by: null, order: null, reversible: false },
     ...overrides,
   };
 }
@@ -433,5 +434,141 @@ describe('App — inline height and safe area', () => {
     await fireEvent.click(getByLabelText('Next page'));
     await waitFor(() => expect(getByText('16–30 of 40')).toBeTruthy());
     expect(lastMcp().sendSizeChanged.mock.calls.length).toBe(calls);
+  });
+});
+
+// -----------------------------------------------------------------------
+
+describe('App — reverse sort order', () => {
+  beforeEach(() => setUrlToken('rtok'));
+  afterEach(() => vi.restoreAllMocks());
+
+  function makeReversibleSession(overrides = {}) {
+    return makeSession({
+      sort: { by: 'dateTaken', order: 'desc', reversible: true },
+      ...overrides,
+    });
+  }
+
+  it('hides the button when the session is not reversible', async () => {
+    const session = makeSession({ matches: makeMatches(3) }); // default: not reversible
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(session) });
+
+    const { getByText, queryByLabelText } = render(App);
+    await waitFor(() => expect(getByText('1–3 of 3')).toBeTruthy());
+    expect(queryByLabelText(/Sort order/)).toBeNull();
+  });
+
+  it('shows "Newest first" / "Oldest first" for dateTaken', async () => {
+    const session = makeReversibleSession({ matches: makeMatches(3) });
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(session) });
+
+    const { getByLabelText } = render(App);
+    await waitFor(() =>
+      expect(getByLabelText('Sort order: Newest first. Reverse the order')).toBeTruthy(),
+    );
+  });
+
+  it('shows "Highest first" / "Lowest first" for a numeric field like rating', async () => {
+    const session = makeReversibleSession({
+      matches: makeMatches(3),
+      sort: { by: 'rating', order: 'asc', reversible: true },
+    });
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(session) });
+
+    const { getByLabelText } = render(App);
+    await waitFor(() =>
+      expect(getByLabelText('Sort order: Lowest first. Reverse the order')).toBeTruthy(),
+    );
+  });
+
+  it('a second press reuses the original session id instead of creating a third one', async () => {
+    const original = makeReversibleSession({ matches: makeMatches(3) });
+    const reversed = makeReversibleSession({
+      matches: makeMatches(3),
+      sort: { by: 'dateTaken', order: 'asc', reversible: true },
+    });
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(original) }) // initial
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ session_id: 'rtok-rev', ...reversed }) }) // reverse
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(original) }); // results of rtok (2nd press)
+
+    const { getByLabelText } = render(App);
+    await waitFor(() => expect(getByLabelText(/Sort order/)).toBeTruthy());
+
+    await fireEvent.click(getByLabelText(/Sort order/));
+    await waitFor(() =>
+      expect(global.fetch).toHaveBeenCalledWith(
+        'http://localhost/gallery/rtok/results/reverse',
+        expect.objectContaining({ method: 'POST' }),
+      ),
+    );
+    await waitFor(() =>
+      expect(getByLabelText('Sort order: Oldest first. Reverse the order')).toBeTruthy(),
+    );
+
+    await fireEvent.click(getByLabelText(/Sort order/));
+    await waitFor(() =>
+      expect(global.fetch).toHaveBeenCalledWith('http://localhost/gallery/rtok/results'),
+    );
+    // No second reverse call was made — the known original id was reused.
+    expect(global.fetch).toHaveBeenCalledTimes(3);
+    await waitFor(() =>
+      expect(getByLabelText('Sort order: Newest first. Reverse the order')).toBeTruthy(),
+    );
+  });
+
+  it('keeps Preview on the same item, mirrored to the opposite position', async () => {
+    const pm = [{ pageSize: 500, pageCount: 1, totalCount: 260 }];
+    const original = makeReversibleSession({ matches: makeMatches(3), pageMap: pm });
+    const reversed = makeReversibleSession({
+      matches: makeMatches(3),
+      pageMap: pm,
+      sort: { by: 'dateTaken', order: 'asc', reversible: true },
+    });
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(original) })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () => Promise.resolve({ session_id: 'rtok-rev', ...reversed }),
+      });
+
+    const { getByLabelText, getByText } = render(App);
+    await waitFor(() => expect(getByLabelText('Preview')).toBeEnabled());
+    // Item index 2 (0-based) of 260 → "3 of 260".
+    await fireEvent.click(getByLabelText('Preview'));
+    await waitFor(() => expect(getByText('1 of 260')).toBeTruthy());
+    await fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await waitFor(() => expect(getByText('3 of 260')).toBeTruthy());
+
+    await fireEvent.click(getByLabelText(/Sort order/));
+    // position 2 (0-based) of 260 → mirrored to 260 - 1 - 2 = 257 (0-based) → "258 of 260".
+    await waitFor(() => expect(getByText('258 of 260')).toBeTruthy());
+  });
+
+  it('does not reset the view away from Preview', async () => {
+    const original = makeReversibleSession({ matches: makeMatches(3) });
+    const reversed = makeReversibleSession({
+      matches: makeMatches(3),
+      sort: { by: 'dateTaken', order: 'asc', reversible: true },
+    });
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(original) })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () => Promise.resolve({ session_id: 'rtok-rev', ...reversed }),
+      });
+
+    const { getByLabelText } = render(App);
+    await waitFor(() => expect(getByLabelText('Preview')).toBeEnabled());
+    await fireEvent.click(getByLabelText('Preview'));
+    expect(getByLabelText('Preview')).toHaveAttribute('aria-pressed', 'true');
+
+    await fireEvent.click(getByLabelText(/Sort order/));
+    await waitFor(() =>
+      expect(getByLabelText('Sort order: Oldest first. Reverse the order')).toBeTruthy(),
+    );
+    expect(getByLabelText('Preview')).toHaveAttribute('aria-pressed', 'true');
   });
 });

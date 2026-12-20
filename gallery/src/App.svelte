@@ -8,11 +8,13 @@
     initSessionId,
     fetchResults,
     fetchResultsPage,
+    reverseSession,
     thumbnailUrl,
     previewUrl,
     videoUrl,
   } from './lib/api.svelte.js';
   import * as m from './paraglide/messages.js';
+  import { sortFieldKind } from './lib/format.js';
   import { applyLocale } from './lib/locale.js';
   import { notifyHostHeight } from './lib/hostSize.js';
   import { initMcpSession } from './lib/mcpSession.svelte.js';
@@ -29,6 +31,13 @@
   let querySummary = $state('');
   let serverPage = $state(0);
   let pageMap = $state(null);
+  let sort = $state({ by: null, order: null, reversible: false });
+  // Session ids for both sort orders of the current gallery card, keyed by
+  // order ("asc" | "desc") — lets a second press of the reverse button return
+  // to the original session instead of creating a third one. Reset whenever a
+  // new search result (not a reversal) loads.
+  let reverseSessionIds = $state({});
+  let reversing = $state(false);
   // Last load error, shown in the footer in place of the pager until the next
   // successful load.
   let error = $state(null);
@@ -112,15 +121,20 @@
     notifyHostHeight(mcpApp, inlineHeight);
   });
 
-  function applySession(session, sid, page) {
+  // @param resetView - false for a reverse-sort in-place order change, which
+  // must not snap back to Grid or reset the stage growth.
+  function applySession(session, sid, page, resetView = true) {
     if (sid !== undefined) sessionId = sid;
     matches = session.matches ?? [];
     pageMap = session.pageMap;
+    sort = session.sort ?? { by: null, order: null, reversible: false };
     serverPage = page;
     error = null;
     loading = false;
-    view = 'grid';
-    tallestRatio = 0;
+    if (resetView) {
+      view = 'grid';
+      tallestRatio = 0;
+    }
     selectedIndex = matches.length > 0 ? 0 : null;
   }
 
@@ -132,9 +146,69 @@
   async function loadGallery(sid, onError) {
     try {
       const data = await fetchResults(sid);
+      reverseSessionIds = data.sort?.order ? { [data.sort.order]: sid } : {};
       applySession(data, sid, 0);
     } catch (err) {
       if (!matches.length) error = onError(err);
+    }
+  }
+
+  /** Current sort order's label ("Newest first", "Highest first", …). */
+  function sortOrderLabel() {
+    const kind = sortFieldKind(sort.by);
+    const desc = sort.order === 'desc';
+    if (kind === 'date') return desc ? m.sort_newest_first() : m.sort_oldest_first();
+    if (kind === 'numeric') return desc ? m.sort_highest_first() : m.sort_lowest_first();
+    if (kind === 'text') return desc ? m.sort_z_to_a() : m.sort_a_to_z();
+    return desc ? m.sort_descending() : m.sort_ascending();
+  }
+
+  // Reverse the current sort order in place, as a new session (derived from
+  // the current one): reversing the session itself would also flip any other
+  // gallery card backed by the same session and would replace the matches its
+  // thumbnails depend on. Pressing twice returns to the original session: the
+  // target order's session id is reused if still alive, falling back to a
+  // fresh reverseSession() call otherwise (including on a stale id's 404).
+  async function onReverseSort() {
+    if (!sort.reversible || reversing) return;
+    reversing = true;
+    const targetOrder = sort.order === 'desc' ? 'asc' : 'desc';
+    const pageSize = pageMap?.[0]?.pageSize ?? 0;
+    const total = pageMap?.[0]?.totalCount ?? 0;
+    const hadPreview = view === 'preview' && selectedIndex !== null;
+    const oldPosition = hadPreview ? serverPage * pageSize + selectedIndex : null;
+
+    try {
+      let targetId = reverseSessionIds[targetOrder];
+      let data = null;
+      if (targetId) {
+        try {
+          data = await fetchResults(targetId);
+        } catch {
+          targetId = null; // stale (e.g. evicted) — fall back below
+        }
+      }
+      if (!targetId) {
+        const result = await reverseSession(sessionId);
+        targetId = result.session_id;
+        data = result;
+      }
+      reverseSessionIds = { ...reverseSessionIds, [targetOrder]: targetId };
+      initSessionId(targetId);
+      applySession(data, targetId, 0, false);
+
+      if (hadPreview) {
+        const newPosition = total - 1 - oldPosition;
+        const newServerPage = pageSize > 0 ? Math.floor(newPosition / pageSize) : 0;
+        const newLocalIndex = pageSize > 0 ? newPosition % pageSize : newPosition;
+        if (newServerPage !== serverPage) await fetchServerPage(newServerPage);
+        selectedIndex = newLocalIndex;
+        view = 'preview';
+      }
+    } catch (err) {
+      error = m.status_error({ message: err.message });
+    } finally {
+      reversing = false;
     }
   }
 
@@ -262,8 +336,22 @@
   {:else}
     <header class="toolbar">
       <h1>{querySummary || 'OuEstCharlie'}</h1>
-      <!-- The sort order control will sit left of the switcher, which stays the
-           rightmost control. -->
+      {#if sort.reversible}
+        <button
+          class="reverse-sort"
+          aria-label={m.toolbar_reverse_sort({ label: sortOrderLabel() })}
+          title={m.toolbar_reverse_sort({ label: sortOrderLabel() })}
+          aria-busy={reversing}
+          disabled={reversing}
+          onclick={onReverseSort}
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <path d="M4 3v9M4 3L1.5 5.5M4 3l2.5 2.5" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M12 13V4M12 13l2.5-2.5M12 13l-2.5-2.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span class="reverse-sort-label">{sortOrderLabel()}</span>
+        </button>
+      {/if}
       <div class="switcher" role="group" aria-label={m.toolbar_view()}>
         <button
           aria-label={m.toolbar_grid()}
@@ -301,7 +389,7 @@
     <div class="view" class:hidden={view !== 'grid'}>
       <MediaGrid
         {matches}
-        loading={loading || serverPageLoading}
+        loading={loading || serverPageLoading || reversing}
         {selectedIndex}
         {thumbnailTile}
         serverPage={serverPage}
@@ -385,6 +473,51 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  /* Reverse-sort control: same capsule style as the switcher, left of it.
+     Icon + label above 600 px; icon-only, square (44 px) below it. */
+  .reverse-sort {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 40px;
+    padding: 0 14px;
+    border-radius: var(--border-radius-full, 9999px);
+    background: var(--color-background-primary);
+    border: var(--border-width-regular, 0.5px) solid var(--color-border-secondary);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    color: var(--color-text-secondary);
+    font-size: var(--font-text-sm-size, 13px);
+    cursor: pointer;
+  }
+
+  .reverse-sort[aria-busy='true'] {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  .reverse-sort:focus-visible {
+    outline: 2px solid var(--color-ring-primary);
+    outline-offset: -2px;
+  }
+
+  .reverse-sort-label {
+    white-space: nowrap;
+  }
+
+  @media (max-width: 600px) {
+    .reverse-sort {
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      justify-content: center;
+    }
+
+    .reverse-sort-label {
+      display: none;
+    }
   }
 
   /* Segmented Grid | Preview switcher: a light capsule of icon-only segments;

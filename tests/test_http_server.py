@@ -129,7 +129,12 @@ def test_results_endpoint_returns_session_data() -> None:
     matches = [{"partition": "2024/2024-07", "filename": "a.jpg", "library": "testlib"}]
     mgr = GallerySessionManager()
     tok = mgr.create(
-        LibraryConfig(name="testlib", type="filesystem", path="/tmp"), {}, 600, 1, matches=matches
+        LibraryConfig(name="testlib", type="filesystem", path="/tmp"),
+        None,
+        {},
+        600,
+        1,
+        matches=matches,
     )
     server_url = start_http_server(session_manager=mgr)
     url = f"{server_url}/gallery/{tok}/results"
@@ -538,3 +543,141 @@ def test_proxy_video_full_body_when_no_range() -> None:
         assert resp.headers["Content-Type"] == "video/mp4"
         assert resp.read() == _UPSTREAM_BODY
     assert "Range" not in _FakeWallyHandler.received_headers
+
+
+# ---------------------------------------------------------------------------
+# POST /gallery/{session_id}/results/reverse
+# ---------------------------------------------------------------------------
+
+
+def _post(url: str) -> dict:
+    req = urllib.request.Request(url, method="POST", data=b"")
+    with urllib.request.urlopen(req) as resp:
+        return json.loads(resp.read())
+
+
+def test_reverse_returns_new_session_id() -> None:
+    mgr = GallerySessionManager()
+    agent = _mock_agent(matches=[{"contentHash": "h1", "library": "lib"}])
+    tok = mgr.create(
+        LibraryConfig(name="lib", type="filesystem", path="/tmp"),
+        agent,
+        {"sort_by": "dateTaken", "sort_order": "desc"},
+        500,
+        10,
+    )
+    server_url = start_http_server(session_manager=mgr)
+    data = _post(f"{server_url}/gallery/{tok}/results/reverse")
+    assert data["session_id"] != tok
+    assert data["sort"] == {"by": "dateTaken", "order": "asc", "reversible": True}
+    assert data["session_id"] in mgr.sessions
+
+
+def test_reverse_sends_flipped_sort_order_and_page_zero_to_agent() -> None:
+    mgr = GallerySessionManager()
+    agent = _mock_agent()
+    tok = mgr.create(
+        LibraryConfig(name="lib", type="filesystem", path="/tmp"),
+        agent,
+        {"sort_by": "dateTaken", "sort_order": "desc"},
+        500,
+        10,
+    )
+    server_url = start_http_server(session_manager=mgr)
+    _post(f"{server_url}/gallery/{tok}/results/reverse")
+    agent.call_tool.assert_called_once_with(
+        "wally",
+        "search_photos",
+        {"sort_by": "dateTaken", "sort_order": "asc", "page": 0},
+        mgr.sessions[tok].library,
+    )
+
+
+def test_reverse_merged_session_returns_409() -> None:
+    mgr = GallerySessionManager()
+    matches_a = [{"contentHash": f"a{i}", "library": "lib"} for i in range(_DEFAULT_SERVER_PAGE)]
+    matches_b = [{"contentHash": f"b{i}", "library": "lib"} for i in range(_DEFAULT_SERVER_PAGE)]
+    agent = _mock_agent()
+    tok_a = mgr.create(
+        LibraryConfig(name="lib", type="filesystem", path="/tmp"),
+        agent,
+        {"sort_by": "dateTaken"},
+        _DEFAULT_SERVER_PAGE,
+        matches=matches_a,
+    )
+    tok_b = mgr.create(
+        LibraryConfig(name="lib", type="filesystem", path="/tmp"),
+        agent,
+        {"sort_by": "dateTaken"},
+        _DEFAULT_SERVER_PAGE,
+        matches=matches_b,
+    )
+    merged_token, _ = mgr.merge([tok_a, tok_b])
+    server_url = start_http_server(session_manager=mgr)
+    req = urllib.request.Request(
+        f"{server_url}/gallery/{merged_token}/results/reverse", method="POST", data=b""
+    )
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(req)
+    assert exc_info.value.code == 409
+    assert json.loads(exc_info.value.read())["error"] == "not_reversible"
+
+
+def test_reverse_unknown_session_returns_404() -> None:
+    server_url = start_http_server()
+    req = urllib.request.Request(
+        f"{server_url}/gallery/nosuchtoken/results/reverse", method="POST", data=b""
+    )
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(req)
+    assert exc_info.value.code == 404
+
+
+def test_reverse_new_session_media_served_under_new_id_only() -> None:
+    """The new session's page is served under the new id; the original session
+    keeps serving its own matches under the original id."""
+    original_match = {
+        "library": "lib",
+        "partition": "2024/01",
+        "avifHash": "orig-grid",
+        "contentHash": "orig-hash",
+        "tileIndex": 0,
+    }
+    reversed_match = {
+        "library": "lib",
+        "partition": "2024/01",
+        "avifHash": "rev-grid",
+        "contentHash": "rev-hash",
+        "tileIndex": 0,
+    }
+    mgr = GallerySessionManager()
+    agent = _mock_agent(matches=[reversed_match])
+    tok = mgr.create(
+        LibraryConfig(name="lib", type="filesystem", path="/tmp"),
+        agent,
+        {"sort_by": "dateTaken", "sort_order": "desc"},
+        500,
+        1,
+        matches=[original_match],
+    )
+    server_url = start_http_server(session_manager=mgr)
+    data = _post(f"{server_url}/gallery/{tok}/results/reverse")
+    new_tok = data["session_id"]
+
+    # The new session serves the reversed match.
+    url = f"{server_url}/gallery/{new_tok}/media/thumbnail/lib/2024/01/rev-grid"
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(url)
+    assert exc_info.value.code == 503  # no Wally configured, but scope check passed
+
+    # The original session still serves its own match under the original id.
+    url = f"{server_url}/gallery/{tok}/media/thumbnail/lib/2024/01/orig-grid"
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(url)
+    assert exc_info.value.code == 503
+
+    # The original match is not reachable under the new session id.
+    url = f"{server_url}/gallery/{new_tok}/media/thumbnail/lib/2024/01/orig-grid"
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(url)
+    assert exc_info.value.code == 403
