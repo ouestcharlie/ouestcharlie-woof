@@ -125,8 +125,8 @@ export const NARROW_BREAKPOINT = 600;
 
 // Details panel width: default, clamp bounds (upper bound also capped to half
 // the view width — see clampDetailsWidth).
-export const DETAILS_DEFAULT_WIDTH = 340;
-export const DETAILS_MIN_WIDTH = 240;
+export const DETAILS_DEFAULT_WIDTH = 230;
+export const DETAILS_MIN_WIDTH = 200;
 export const DETAILS_MAX_WIDTH = 560;
 
 // Width of the drag/resize separator between the photo area and the panel.

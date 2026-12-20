@@ -304,8 +304,55 @@
   // Caption chip: title only — the description, truncated, or the date when
   // there is no description. (The old caption scrim showed tags/filename/date
   // too; those moved into the details panel.)
+  // A title cut short (past CHIP_MAX, or by the CSS ellipsis at the photo
+  // area's width) makes the chip a button: a click shows the whole
+  // description, wrapped within the photo area; a second click, Escape or
+  // another item collapses it.
   const CHIP_MAX = 80;
-  let chipText = $derived(truncate(match?.description, CHIP_MAX) ?? formatDate(match?.dateTaken));
+  let description = $derived(match?.description || null);
+  let chipExpanded = $state(false);
+  let chipEl = $state(null);
+  let chipOverflows = $state(false);
+  let chipText = $derived(
+    chipExpanded && description
+      ? description
+      : (truncate(description, CHIP_MAX) ?? formatDate(match?.dateTaken)),
+  );
+  let chipExpandable = $derived(
+    !!description && (chipExpanded || description.length > CHIP_MAX || chipOverflows),
+  );
+
+  // Another item: start collapsed.
+  $effect(() => {
+    void match;
+    chipExpanded = false;
+  });
+
+  // Is the collapsed text cut by the CSS ellipsis? Measured after layout,
+  // again whenever the text or the photo area's width changes.
+  $effect(() => {
+    void chipText;
+    void photoWidth;
+    void narrow;
+    if (!chipEl || chipExpanded) return;
+    const el = chipEl;
+    tick().then(() => {
+      chipOverflows = el.scrollWidth > el.clientWidth;
+    });
+  });
+
+  function toggleChip() {
+    chipExpanded = !chipExpanded;
+  }
+
+  // Escape on the expanded chip only collapses it: it never reaches App's
+  // full-screen exit (window, bubble phase).
+  function onChipKeydown(e) {
+    if (e.key === 'Escape' && chipExpanded) {
+      e.stopPropagation();
+      chipExpanded = false;
+    }
+  }
 
   // Tags: the details panel shows the whole hierarchy grouped by parent.
   let tagGroups = $derived(groupTagPaths(match?.tags));
@@ -386,13 +433,23 @@
           {/if}
         </div>
 
-        <!-- Caption chip: top left corner of the displayed photo (the box),
-             not the stage — so it tracks the fitted picture, not the frame
-             around it. -->
+        <!-- Caption chip: top left corner of the photo area, with the same
+             inset on every side, whatever the photo's shape. -->
         {#if chipText}
-          <div class="chip" style="left: {box.width > 0 ? (photoWidth - box.width) / 2 : 0}px; top: {box.height > 0 ? (stageHeight - box.height) / 2 : 0}px">
-            {chipText}
-          </div>
+          {#if chipExpandable}
+            <button
+              type="button"
+              bind:this={chipEl}
+              class="chip expandable"
+              class:expanded={chipExpanded}
+              class:narrow
+              aria-expanded={chipExpanded}
+              onclick={toggleChip}
+              onkeydown={onChipKeydown}
+            >{chipText}</button>
+          {:else}
+            <div bind:this={chipEl} class="chip" class:narrow>{chipText}</div>
+          {/if}
         {/if}
 
         {#if narrow}
@@ -672,11 +729,12 @@
     to { transform: rotate(360deg); }
   }
 
-  /* Caption chip — glass pill at the top-left corner of the displayed photo
-     (the fitted box), not the stage. Positioned with inline left/top offsets
-     computed from the box's letterbox margin inside the photo area. */
+  /* Caption chip — glass pill at the top-left corner of the photo area, the
+     same 0.6rem inset on the left, top and right (max-width). */
   .chip {
     position: absolute;
+    top: 0;
+    left: 0;
     margin: 0.6rem;
     max-width: calc(100% - 1.2rem);
     padding: 0.35rem 0.6rem;
@@ -693,6 +751,34 @@
     white-space: nowrap;
     z-index: 2;
     pointer-events: none;
+  }
+
+  /* A cut-short title: the chip is a button that expands in place. */
+  .chip.expandable {
+    pointer-events: auto;
+    cursor: pointer;
+    font-family: inherit;
+    text-align: left;
+  }
+
+  .chip.expandable:focus-visible {
+    outline: 2px solid var(--color-ring-primary);
+    outline-offset: 2px;
+  }
+
+  /* Narrow mode: keep clear of the 44px Details button at the top right. */
+  .chip.narrow {
+    max-width: calc(100% - 1.2rem - 44px - 0.5rem);
+  }
+
+  /* Expanded: the whole description, wrapped within the photo area,
+     scrolling if taller than it. */
+  .chip.expanded {
+    max-height: calc(100% - 1.2rem);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    overflow-y: auto;
+    text-overflow: clip;
   }
 
   /* Details toggle (narrow mode) — glass button, top right of the photo. */

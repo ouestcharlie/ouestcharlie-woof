@@ -136,8 +136,8 @@ describe('PreviewPanel — stage', () => {
       },
     });
     const photoArea = container.querySelector('.photo-area');
-    // Default docked width 340 + 6px separator = 1000 - 346 = 654.
-    expect(photoArea.style.width).toBe('654px');
+    // Default docked width 230 + 6px separator = 1000 - 236 = 764.
+    expect(photoArea.style.width).toBe('764px');
     expect(photoArea.style.height).toBe('400px');
     expect(container.querySelector('.stage').style.height).toBe('400px');
   });
@@ -351,6 +351,54 @@ describe('PreviewPanel — caption chip', () => {
     expect(container.querySelector('.chip')).toBeNull();
   });
 
+  it('expands a cut-short title on click, and collapses it on a second click', async () => {
+    const long = 'x'.repeat(150);
+    const { container } = render(PreviewPanel, makeProps([{ ...MATCH, description: long }]));
+    const chip = container.querySelector('button.chip');
+    expect(chip).not.toBeNull();
+    expect(chip.getAttribute('aria-expanded')).toBe('false');
+
+    await fireEvent.click(chip);
+    expect(chip.getAttribute('aria-expanded')).toBe('true');
+    expect(chip.textContent.trim()).toBe(long);
+
+    await fireEvent.click(chip);
+    expect(chip.getAttribute('aria-expanded')).toBe('false');
+    expect(chip.textContent.trim()).toBe('x'.repeat(80) + '…');
+  });
+
+  it('keeps a title that fits as plain, non-interactive text', () => {
+    const { container } = render(PreviewPanel, makeProps([{ ...MATCH, description: 'hello' }]));
+    expect(container.querySelector('button.chip')).toBeNull();
+    expect(container.querySelector('.chip').textContent.trim()).toBe('hello');
+  });
+
+  it('Escape collapses the expanded title without reaching the window', async () => {
+    const onWindowKey = vi.fn();
+    window.addEventListener('keydown', onWindowKey);
+    try {
+      const { container } = render(PreviewPanel, makeProps([{ ...MATCH, description: 'y'.repeat(150) }]));
+      const chip = container.querySelector('button.chip');
+      await fireEvent.click(chip);
+      await fireEvent.keyDown(chip, { key: 'Escape' });
+      expect(chip.getAttribute('aria-expanded')).toBe('false');
+      expect(onWindowKey).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('keydown', onWindowKey);
+    }
+  });
+
+  it('starts collapsed again on another item', async () => {
+    const a = { ...MATCH, description: 'a'.repeat(150) };
+    const b = { ...MATCH, filename: 'IMG_002.jpg', description: 'b'.repeat(150) };
+    const { container, rerender } = render(PreviewPanel, makeProps([a, b], 0));
+    await fireEvent.click(container.querySelector('button.chip'));
+    await rerender(makeProps([a, b], 1));
+    const chip = container.querySelector('button.chip');
+    expect(chip.getAttribute('aria-expanded')).toBe('false');
+    expect(chip.textContent.trim()).toBe('b'.repeat(80) + '…');
+  });
+
   it('does not render tags, filename or a scrim in the chip', () => {
     const match = { ...MATCH, description: 'hello', tags: ['a', 'b'] };
     const { container } = render(PreviewPanel, makeProps([match]));
@@ -381,8 +429,8 @@ describe('PreviewPanel — docked panel (narrow: false)', () => {
     });
     const sep = container.querySelector('[role="separator"]');
     expect(sep.getAttribute('aria-orientation')).toBe('vertical');
-    expect(sep.getAttribute('aria-valuenow')).toBe('340');
-    expect(sep.getAttribute('aria-valuemin')).toBe('240');
+    expect(sep.getAttribute('aria-valuenow')).toBe('230');
+    expect(sep.getAttribute('aria-valuemin')).toBe('200');
     expect(sep.getAttribute('aria-valuemax')).toBe('500'); // min(560, 1000/2)
     expect(sep.getAttribute('aria-label')).toBe('Resize details');
     expect(sep.getAttribute('tabindex')).toBe('0');
@@ -397,13 +445,13 @@ describe('PreviewPanel — docked panel (narrow: false)', () => {
     });
     const sep = container.querySelector('[role="separator"]');
     await fireEvent.keyDown(sep, { key: 'ArrowLeft' });
-    expect(container.querySelector('.details-panel').style.width).toBe('356px');
+    expect(container.querySelector('.details-panel').style.width).toBe('246px');
     await fireEvent.keyDown(sep, { key: 'ArrowRight' });
     await fireEvent.keyDown(sep, { key: 'ArrowRight' });
-    expect(container.querySelector('.details-panel').style.width).toBe('324px');
+    expect(container.querySelector('.details-panel').style.width).toBe('214px');
   });
 
-  it('clamps the width to [240, min(560, viewWidth/2)]', async () => {
+  it('clamps the width to [200, min(560, viewWidth/2)]', async () => {
     const { container } = render(PreviewPanel, {
       ...makeProps([MATCH]),
       stageWidth: 1000,
@@ -414,7 +462,7 @@ describe('PreviewPanel — docked panel (narrow: false)', () => {
     for (let i = 0; i < 20; i++) {
       await fireEvent.keyDown(sep, { key: 'ArrowRight' });
     }
-    expect(container.querySelector('.details-panel').style.width).toBe('240px');
+    expect(container.querySelector('.details-panel').style.width).toBe('200px');
   });
 });
 
@@ -431,7 +479,7 @@ describe('PreviewPanel — panel width persistence', () => {
     });
     const sep = container.querySelector('[role="separator"]');
     await fireEvent.keyDown(sep, { key: 'ArrowLeft' });
-    expect(container.querySelector('.details-panel').style.width).toBe('356px');
+    expect(container.querySelector('.details-panel').style.width).toBe('246px');
     unmount();
 
     const { container: container2 } = render(PreviewPanel, {
@@ -441,7 +489,7 @@ describe('PreviewPanel — panel width persistence', () => {
       narrow: false,
       sessionId: 'sess-1',
     });
-    expect(container2.querySelector('.details-panel').style.width).toBe('356px');
+    expect(container2.querySelector('.details-panel').style.width).toBe('246px');
   });
 
   it('starts a new search (a different session id) at the default width', () => {
@@ -475,7 +523,7 @@ describe('PreviewPanel — panel width persistence', () => {
       });
       const sep = container.querySelector('[role="separator"]');
       await fireEvent.keyDown(sep, { key: 'ArrowLeft' });
-      expect(container.querySelector('.details-panel').style.width).toBe('356px');
+      expect(container.querySelector('.details-panel').style.width).toBe('246px');
     } finally {
       Object.defineProperty(window, 'sessionStorage', { value: original, configurable: true });
     }
