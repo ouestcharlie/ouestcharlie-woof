@@ -21,6 +21,7 @@
   import {
     TOOLBAR_HEIGHT,
     FOOTER_HEIGHT,
+    BAND_HEIGHT,
     NARROW_BREAKPOINT,
     inlineGalleryHeight,
     inlineStageHeight,
@@ -68,6 +69,12 @@
   // measured here (also used for tile sizing), no CSS media query.
   let narrow = $derived(gridWidth < NARROW_BREAKPOINT);
 
+  // Day headings are on for the whole result (only `sort.by` matters —
+  // reversing via the toolbar button keeps the field, only flips the order),
+  // so the card height is stable while paging within one result and only
+  // differs between a headings-on and a headings-off result.
+  let bandHeight = $derived(sort.by === 'dateTaken' ? BAND_HEIGHT : 0);
+
   // Full screen: tiles are sized from the height left for the grid. Laid out
   // by the container's size, not the display mode alone: in full screen the
   // iframe viewport is fixed by the host, so its height is stable.
@@ -99,7 +106,7 @@
   // Full screen: what the fixed viewport leaves. Chat card: the grid rows,
   // grown for the tallest item shown in Preview.
   let stageHeight = $derived(
-    isFullscreen ? fullscreenGridHeight : inlineStageHeight(gridWidth, tallestRatio),
+    isFullscreen ? fullscreenGridHeight : inlineStageHeight(gridWidth, tallestRatio, bandHeight),
   );
 
   // body { height: 100%; overflow: hidden } prevents the SDK's autoResize (ResizeObserver on body)
@@ -108,7 +115,7 @@
   // The inline height depends on the width and on the tallest item shown
   // (toolbar + stage + footer + vertical insets), never on the iframe height:
   // the host sets the width, so there is no feedback loop.
-  let inlineHeight = $derived(inlineGalleryHeight(gridWidth, safeArea, tallestRatio));
+  let inlineHeight = $derived(inlineGalleryHeight(gridWidth, safeArea, tallestRatio, bandHeight));
 
   let reportedHeight = null;
   $effect(() => {
@@ -403,6 +410,7 @@
         width={gridWidth}
         {stageHeight}
         {error}
+        sortBy={sort.by}
         onFetchServerPage={fetchServerPage}
         onSelect={(i) => { selectedIndex = i; view = 'preview'; }}
         onPageSelect={(i) => { selectedIndex = i; }}

@@ -26,6 +26,22 @@ export const MIN_COLUMNS = 3;
 // Fixed heights of the toolbar above the grid and the pager footer below it.
 export const TOOLBAR_HEIGHT = 64;
 export const FOOTER_HEIGHT = 64;
+// Height of the day-heading band reserved above every row when the result is
+// sorted by date taken. Always 0 (no band) otherwise.
+export const BAND_HEIGHT = 24;
+
+/**
+ * Height of one row's footprint: the tile plus its heading band (0 when
+ * headings are off). Rows stack with GAP between them, the band included —
+ * so a page with headings fits fewer rows in the same height than one
+ * without, in both the chat card and full screen.
+ * @param {number} tile
+ * @param {number} bandHeight
+ * @returns {number}
+ */
+function rowFootprint(tile, bandHeight) {
+  return tile + bandHeight;
+}
 
 /**
  * Column count: as many tiles of at least MIN_TILE px as fit, and at least
@@ -40,15 +56,19 @@ export function chatColumns(width) {
 /**
  * Row count: as many rows of width-derived tiles as fit the stage height, and
  * at least ROWS. Full screen fills the screen; the chat card shows ROWS rows,
- * or more once Preview has grown the stage for a portrait item.
+ * or more once Preview has grown the stage for a portrait item. When
+ * `bandHeight` is given (headings on), each row's footprint includes it, so
+ * fewer rows fit the same height than with headings off.
  * @param {number} width - grid width in px
  * @param {number} availableHeight - height left for the grid in px
+ * @param {number} [bandHeight] - heading band height per row (0: no bands)
  * @returns {number}
  */
-export function gridRows(width, availableHeight) {
+export function gridRows(width, availableHeight, bandHeight = 0) {
   const tile = tileSize(width, chatColumns(width));
   if (!(tile > 0) || !(availableHeight > 0)) return ROWS;
-  return Math.max(ROWS, Math.floor((availableHeight + GAP) / (tile + GAP)));
+  const unit = rowFootprint(tile, bandHeight);
+  return Math.max(ROWS, Math.floor((availableHeight + GAP) / (unit + GAP)));
 }
 
 /**
@@ -62,12 +82,15 @@ export function tileSize(width, columns) {
 }
 
 /**
- * Height of the ROWS grid rows in the chat card.
+ * Height of the ROWS grid rows in the chat card. When `bandHeight` is given
+ * (headings on), it is added to every row's footprint.
  * @param {number} width - grid width in px
+ * @param {number} [bandHeight] - heading band height per row (0: no bands)
  * @returns {number}
  */
-export function inlineGridHeight(width) {
-  return ROWS * tileSize(width, chatColumns(width)) + (ROWS - 1) * GAP;
+export function inlineGridHeight(width, bandHeight = 0) {
+  const unit = rowFootprint(tileSize(width, chatColumns(width)), bandHeight);
+  return ROWS * unit + (ROWS - 1) * GAP;
 }
 
 // Preview may grow the chat card for portrait items, up to this multiple of
@@ -76,16 +99,18 @@ export const MAX_STAGE_GROWTH = 2;
 
 /**
  * Height of the stage (the area between toolbar and footer) in the chat card.
- * It starts at the grid rows height and grows to fit the tallest item shown
- * in Preview so far, up to MAX_STAGE_GROWTH times the rows height. The caller
- * only ever raises `tallest`, so the stage never shrinks while browsing: the
- * footer pager stays under the pointer.
+ * It starts at the grid rows height (band included when headings are on) and
+ * grows to fit the tallest item shown in Preview so far, up to
+ * MAX_STAGE_GROWTH times the rows height. The caller only ever raises
+ * `tallest`, so the stage never shrinks while browsing: the footer pager
+ * stays under the pointer.
  * @param {number} width - grid width in px
  * @param {number} tallest - largest height / width ratio shown so far (0: none)
+ * @param {number} [bandHeight] - heading band height per row (0: no bands)
  * @returns {number}
  */
-export function inlineStageHeight(width, tallest = 0) {
-  const rows = inlineGridHeight(width);
+export function inlineStageHeight(width, tallest = 0, bandHeight = 0) {
+  const rows = inlineGridHeight(width, bandHeight);
   const wanted = tallest > 0 ? width * tallest : 0;
   return Math.min(Math.max(rows, wanted), MAX_STAGE_GROWTH * rows);
 }
@@ -178,10 +203,12 @@ export function fitBox(stageWidth, stageHeight, ratio) {
  * @param {number} width - grid width in px (inside the left/right insets)
  * @param {{top: number, bottom: number}} insets
  * @param {number} [tallest] - largest height / width ratio shown in Preview so far
+ * @param {number} [bandHeight] - heading band height per row (0: no bands)
  * @returns {number}
  */
-export function inlineGalleryHeight(width, insets, tallest = 0) {
+export function inlineGalleryHeight(width, insets, tallest = 0, bandHeight = 0) {
   return Math.round(
-    insets.top + TOOLBAR_HEIGHT + inlineStageHeight(width, tallest) + FOOTER_HEIGHT + insets.bottom,
+    insets.top + TOOLBAR_HEIGHT + inlineStageHeight(width, tallest, bandHeight)
+      + FOOTER_HEIGHT + insets.bottom,
   );
 }

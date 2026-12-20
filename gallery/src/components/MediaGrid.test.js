@@ -234,6 +234,61 @@ describe('MediaGrid — pager', () => {
   });
 });
 
+describe('MediaGrid — day headings', () => {
+  function makeDatedMatches(dates) {
+    return dates.map((d, i) => ({ contentHash: `h${i}`, filename: `IMG_${i}.jpg`, dateTaken: d }));
+  }
+
+  it('shows no bands when sort.by is not dateTaken', () => {
+    const { container } = render(
+      MediaGrid,
+      makeProps({ matches: makeMatches(40), sortBy: 'rating' }),
+    );
+    expect(container.querySelectorAll('.band-label')).toHaveLength(0);
+  });
+
+  it('shows no bands by default (sortBy omitted)', () => {
+    const { container } = render(MediaGrid, makeProps({ matches: makeMatches(40) }));
+    expect(container.querySelectorAll('.band-label')).toHaveLength(0);
+  });
+
+  it('renders one band element per rendered row when sorted by dateTaken', () => {
+    const matches = makeDatedMatches(Array.from({ length: 12 }, () => '2026-06-14T10:00:00'));
+    const { container } = render(MediaGrid, makeProps({ matches, sortBy: 'dateTaken' }));
+    // 720 px → 6 columns × 3 rows: one .band element per row, even if empty.
+    expect(container.querySelectorAll('.band')).toHaveLength(3);
+    // Only the first row's band actually carries a label (one day on the page).
+    expect(container.querySelectorAll('.band-label')).toHaveLength(1);
+  });
+
+  it('labels the column where a new day starts mid-row', () => {
+    const matches = makeDatedMatches([
+      '2026-06-14T10:00:00', '2026-06-14T11:00:00', '2026-06-14T12:00:00',
+      '2026-06-15T09:00:00', '2026-06-15T10:00:00', '2026-06-15T11:00:00',
+    ]);
+    const { container } = render(MediaGrid, makeProps({ matches, sortBy: 'dateTaken' }));
+    const labels = container.querySelectorAll('.band-label');
+    expect(labels).toHaveLength(2);
+    expect(labels[1].style.gridColumn).toMatch(/^4/);
+    expect(labels[1].classList.contains('band-divider')).toBe(true);
+    expect(labels[0].classList.contains('band-divider')).toBe(false);
+  });
+
+  it('still sizes the display page as cols × rows with headings on', () => {
+    const matches = makeDatedMatches(Array.from({ length: 40 }, () => '2026-06-14T10:00:00'));
+    const { container } = render(MediaGrid, makeProps({ matches, sortBy: 'dateTaken' }));
+    expect(tiles(container)).toHaveLength(PAGE_SIZE);
+  });
+
+  it('reserves the band row even while loading', () => {
+    const { container } = render(
+      MediaGrid,
+      makeProps({ loading: true, pageMap: null, sortBy: 'dateTaken' }),
+    );
+    expect(container.querySelectorAll('.band')).toHaveLength(3);
+  });
+});
+
 describe('MediaGrid — loading state', () => {
   it('renders skeleton tiles when loading', () => {
     const { container } = render(MediaGrid, makeProps({ loading: true }));

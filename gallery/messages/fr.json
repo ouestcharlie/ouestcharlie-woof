@@ -4,6 +4,7 @@
   "toolbar_grid": "Grille",
   "toolbar_preview": "Aperçu",
   "toolbar_reverse_sort": "Ordre de tri : {label}. Inverser l'ordre",
+  "grid_unknown_date": "Date inconnue",
   "sort_newest_first": "Plus récent d'abord",
   "sort_oldest_first": "Plus ancien d'abord",
   "sort_highest_first": "Plus élevé d'abord",
