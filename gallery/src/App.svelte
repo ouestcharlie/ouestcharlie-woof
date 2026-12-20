@@ -19,6 +19,7 @@
   import {
     TOOLBAR_HEIGHT,
     FOOTER_HEIGHT,
+    NARROW_BREAKPOINT,
     inlineGalleryHeight,
     inlineStageHeight,
     displayedAspectRatio,
@@ -52,6 +53,11 @@
 
   // The grid spans the whole width inside the left/right insets.
   let gridWidth = $derived(Math.max(0, appWidth - safeArea.left - safeArea.right));
+
+  // Below this width the details panel becomes a Details button + overlay
+  // instead of a docked side panel — one source of truth, from the width
+  // measured here (also used for tile sizing), no CSS media query.
+  let narrow = $derived(gridWidth < NARROW_BREAKPOINT);
 
   // Full screen: tiles are sized from the height left for the grid. Laid out
   // by the container's size, not the display mode alone: in full screen the
@@ -323,6 +329,8 @@
           active={view === 'preview'}
           stageWidth={gridWidth}
           {stageHeight}
+          {narrow}
+          {sessionId}
           onShownRatio={(ratio) => { if (1 / ratio > tallestRatio) tallestRatio = 1 / ratio; }}
           {serverPage}
           {pageMap}

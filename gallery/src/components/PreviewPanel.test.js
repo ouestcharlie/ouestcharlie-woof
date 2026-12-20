@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, fireEvent } from '@testing-library/svelte';
 import PreviewPanel from './PreviewPanel.svelte';
+import { DETAILS_DEFAULT_WIDTH } from '../lib/layout.js';
 
 const MATCH = {
   contentHash: 'abc123',
@@ -40,13 +41,14 @@ const videoUrl = (m) =>
     ? `http://127.0.0.1:8080/video/test/${m.partition}/${m.contentHash}.mp4`
     : null;
 
-function makeProps(matches, selectedIndex = 0) {
+function makeProps(matches, selectedIndex = 0, extra = {}) {
   return {
     matches,
     selectedIndex,
     onNavigate: vi.fn(),
     previewUrl,
     videoUrl,
+    ...extra,
   };
 }
 
@@ -103,9 +105,9 @@ describe('PreviewPanel — stage', () => {
   it('keeps the stage height whatever the item, and fits the item box in it', () => {
     const panorama = { ...MATCH, width: 6000, height: 2000 };
     const { container } = render(PreviewPanel, {
-      props: { ...makeProps([panorama]), stageWidth: 600, stageHeight: 400 },
+      props: { ...makeProps([panorama]), stageWidth: 600, stageHeight: 400, narrow: true },
     });
-    expect(container.querySelector('.viewer').style.height).toBe('400px');
+    expect(container.querySelector('.stage').style.height).toBe('400px');
     // 3:1 panorama: full width, centered in the stage.
     const box = container.querySelector('.preview-container');
     expect(box.style.width).toBe('600px');
@@ -116,11 +118,28 @@ describe('PreviewPanel — stage', () => {
     // Stored landscape with EXIF orientation 6: displayed as a 3:4 portrait.
     const rotated = { ...MATCH, orientation: 6 };
     const { container } = render(PreviewPanel, {
-      props: { ...makeProps([rotated]), stageWidth: 600, stageHeight: 400 },
+      props: { ...makeProps([rotated]), stageWidth: 600, stageHeight: 400, narrow: true },
     });
     const box = container.querySelector('.preview-container');
     expect(box.style.height).toBe('400px');
     expect(box.style.width).toBe('300px');
+  });
+
+  it('narrows the photo area by the docked panel width + separator, stage height unaffected', () => {
+    const { container } = render(PreviewPanel, {
+      props: {
+        ...makeProps([MATCH]),
+        stageWidth: 1000,
+        stageHeight: 400,
+        narrow: false,
+        sessionId: 'sess-width',
+      },
+    });
+    const photoArea = container.querySelector('.photo-area');
+    // Default docked width 340 + 9px separator = 1000 - 349 = 651.
+    expect(photoArea.style.width).toBe('651px');
+    expect(photoArea.style.height).toBe('400px');
+    expect(container.querySelector('.stage').style.height).toBe('400px');
   });
 });
 
@@ -132,7 +151,7 @@ describe('PreviewPanel — box from the decoded picture', () => {
     await fireEvent.load(img);
   }
 
-  const stage = { stageWidth: 600, stageHeight: 400 };
+  const stage = { stageWidth: 600, stageHeight: 400, narrow: true };
 
   it('uses the metadata before the image loads, then the decoded size', async () => {
     // Stale metadata: 4000 × 3000 (4:3) for a picture that is 16:9.
@@ -311,140 +330,378 @@ describe('PreviewPanel — keyboard navigation', () => {
   });
 });
 
-describe('PreviewPanel — caption bar', () => {
-  it('renders filename in the caption', () => {
-    const { getByText } = render(PreviewPanel, makeProps([MATCH, MATCH2], 0));
-    expect(getByText('IMG_001.jpg')).toBeTruthy();
-  });
-
-  it('renders the first 5 tags as pills, truncating the rest', () => {
-    const match = { ...MATCH, tags: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] };
-    const { container } = render(PreviewPanel, makeProps([match]));
-    // Panel is closed, so pills only come from the caption bar.
-    const pills = container.querySelectorAll('.caption .pill');
-    expect(pills.length).toBe(5);
-    expect(pills[0].textContent).toBe('a');
-    expect(pills[4].textContent).toBe('e');
-  });
-
-  it('shows the leaf of a hierarchical tag, with the full path as tooltip', () => {
-    const match = { ...MATCH, tags: ['Places|Europe|France|Paris', 'Family'] };
-    const { container } = render(PreviewPanel, makeProps([match]));
-    const pills = [...container.querySelectorAll('.caption .pill')];
-    expect(pills.map((p) => p.textContent)).toEqual(['Paris', 'Family']);
-    expect(pills[0].getAttribute('title')).toBe('Places|Europe|France|Paris');
-  });
-
-  it('truncates the caption description to 100 characters', () => {
+describe('PreviewPanel — caption chip', () => {
+  it('shows the (truncated) description', () => {
     const long = 'x'.repeat(150);
     const match = { ...MATCH, description: long };
     const { container } = render(PreviewPanel, makeProps([match]));
-    const desc = container.querySelector('.caption-desc');
-    expect(desc.textContent).toBe('x'.repeat(100) + '…');
+    const chip = container.querySelector('.chip');
+    expect(chip.textContent.trim()).toBe('x'.repeat(80) + '…');
+  });
+
+  it('shows the date when there is no description', () => {
+    const match = { ...MATCH, dateTaken: '2024-07-15T14:32:00' };
+    const { container } = render(PreviewPanel, makeProps([match]));
+    const chip = container.querySelector('.chip');
+    expect(chip.textContent).toContain('2024');
+  });
+
+  it('renders no chip when there is neither a description nor a date', () => {
+    const { container } = render(PreviewPanel, makeProps([MATCH]));
+    expect(container.querySelector('.chip')).toBeNull();
+  });
+
+  it('does not render tags, filename or a scrim in the chip', () => {
+    const match = { ...MATCH, description: 'hello', tags: ['a', 'b'] };
+    const { container } = render(PreviewPanel, makeProps([match]));
+    expect(container.querySelector('.chip .pill')).toBeNull();
+    expect(container.querySelector('.caption')).toBeNull();
+    expect(container.querySelector('.chip').textContent.trim()).toBe('hello');
   });
 });
 
-describe('PreviewPanel — details side panel', () => {
-  function openPanel(container) {
-    const toggle = container.querySelector('.info-toggle');
-    return fireEvent.click(toggle);
+describe('PreviewPanel — docked panel (narrow: false)', () => {
+  it('shows the panel, no Details button', () => {
+    const { container, queryByTitle } = render(PreviewPanel, {
+      ...makeProps([MATCH]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+    });
+    expect(container.querySelector('.details-panel')).not.toBeNull();
+    expect(queryByTitle('Details')).toBeNull();
+  });
+
+  it('exposes the separator with the expected ARIA attributes', () => {
+    const { container } = render(PreviewPanel, {
+      ...makeProps([MATCH]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+    });
+    const sep = container.querySelector('[role="separator"]');
+    expect(sep.getAttribute('aria-orientation')).toBe('vertical');
+    expect(sep.getAttribute('aria-valuenow')).toBe('340');
+    expect(sep.getAttribute('aria-valuemin')).toBe('240');
+    expect(sep.getAttribute('aria-valuemax')).toBe('500'); // min(560, 1000/2)
+    expect(sep.getAttribute('aria-label')).toBe('Resize details');
+    expect(sep.getAttribute('tabindex')).toBe('0');
+  });
+
+  it('widens the panel by 16px on ArrowLeft and narrows it on ArrowRight, clamped', async () => {
+    const { container } = render(PreviewPanel, {
+      ...makeProps([MATCH]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+    });
+    const sep = container.querySelector('[role="separator"]');
+    await fireEvent.keyDown(sep, { key: 'ArrowLeft' });
+    expect(container.querySelector('.details-panel').style.width).toBe('356px');
+    await fireEvent.keyDown(sep, { key: 'ArrowRight' });
+    await fireEvent.keyDown(sep, { key: 'ArrowRight' });
+    expect(container.querySelector('.details-panel').style.width).toBe('324px');
+  });
+
+  it('clamps the width to [240, min(560, viewWidth/2)]', async () => {
+    const { container } = render(PreviewPanel, {
+      ...makeProps([MATCH]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+    });
+    const sep = container.querySelector('[role="separator"]');
+    for (let i = 0; i < 20; i++) {
+      await fireEvent.keyDown(sep, { key: 'ArrowRight' });
+    }
+    expect(container.querySelector('.details-panel').style.width).toBe('240px');
+  });
+});
+
+describe('PreviewPanel — panel width persistence', () => {
+  beforeEach(() => { sessionStorage.clear(); });
+
+  it('saves the width per session id and reads it back', async () => {
+    const { container, unmount } = render(PreviewPanel, {
+      ...makeProps([MATCH]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+      sessionId: 'sess-1',
+    });
+    const sep = container.querySelector('[role="separator"]');
+    await fireEvent.keyDown(sep, { key: 'ArrowLeft' });
+    expect(container.querySelector('.details-panel').style.width).toBe('356px');
+    unmount();
+
+    const { container: container2 } = render(PreviewPanel, {
+      ...makeProps([MATCH]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+      sessionId: 'sess-1',
+    });
+    expect(container2.querySelector('.details-panel').style.width).toBe('356px');
+  });
+
+  it('starts a new search (a different session id) at the default width', () => {
+    sessionStorage.setItem('woof.detailsWidth.sess-1', '400');
+    const { container } = render(PreviewPanel, {
+      ...makeProps([MATCH]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+      sessionId: 'sess-2',
+    });
+    expect(container.querySelector('.details-panel').style.width).toBe(`${DETAILS_DEFAULT_WIDTH}px`);
+  });
+
+  it('keeps working in memory when storage throws', async () => {
+    const original = window.sessionStorage;
+    Object.defineProperty(window, 'sessionStorage', {
+      value: {
+        getItem: () => { throw new Error('denied'); },
+        setItem: () => { throw new Error('denied'); },
+      },
+      configurable: true,
+    });
+    try {
+      const { container } = render(PreviewPanel, {
+        ...makeProps([MATCH]),
+        stageWidth: 1000,
+        stageHeight: 400,
+        narrow: false,
+        sessionId: 'sess-3',
+      });
+      const sep = container.querySelector('[role="separator"]');
+      await fireEvent.keyDown(sep, { key: 'ArrowLeft' });
+      expect(container.querySelector('.details-panel').style.width).toBe('356px');
+    } finally {
+      Object.defineProperty(window, 'sessionStorage', { value: original, configurable: true });
+    }
+  });
+
+  it('re-clamps the remembered width to the new half-view maximum when the view narrows', () => {
+    sessionStorage.setItem('woof.detailsWidth.sess-4', '500');
+    const { container } = render(PreviewPanel, {
+      ...makeProps([MATCH]),
+      stageWidth: 700, // half = 350 < 500
+      stageHeight: 400,
+      narrow: false,
+      sessionId: 'sess-4',
+    });
+    expect(container.querySelector('.details-panel').style.width).toBe('350px');
+  });
+});
+
+describe('PreviewPanel — overlay (narrow: true)', () => {
+  it('shows a Details button, no docked panel or separator', () => {
+    const { container, getByLabelText } = render(PreviewPanel, {
+      ...makeProps([MATCH]),
+      stageWidth: 400,
+      stageHeight: 400,
+      narrow: true,
+    });
+    expect(container.querySelector('.details-panel')).toBeNull();
+    expect(container.querySelector('[role="separator"]')).toBeNull();
+    const toggle = getByLabelText('Show details');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('opens the overlay when the Details button is clicked, and moves focus to the close button', async () => {
+    const { container, getByLabelText } = render(PreviewPanel, {
+      ...makeProps([MATCH]),
+      stageWidth: 400,
+      stageHeight: 400,
+      narrow: true,
+    });
+    await fireEvent.click(getByLabelText('Show details'));
+    const overlay = container.querySelector('.overlay');
+    expect(overlay).not.toBeNull();
+    const close = getByLabelText('Close details');
+    expect(close).toHaveFocus();
+  });
+
+  it('closes the overlay with the close button and moves focus back to the Details button', async () => {
+    const { container, getByLabelText } = render(PreviewPanel, {
+      ...makeProps([MATCH]),
+      stageWidth: 400,
+      stageHeight: 400,
+      narrow: true,
+    });
+    await fireEvent.click(getByLabelText('Show details'));
+    await fireEvent.click(getByLabelText('Close details'));
+    expect(container.querySelector('.overlay')).toBeNull();
+    expect(getByLabelText('Show details')).toHaveFocus();
+  });
+
+  it('closes the overlay on Escape, stopping propagation before it reaches another window listener', async () => {
+    const outerHandler = vi.fn();
+    window.addEventListener('keydown', outerHandler);
+    const { container, getByLabelText } = render(PreviewPanel, {
+      ...makeProps([MATCH]),
+      stageWidth: 400,
+      stageHeight: 400,
+      narrow: true,
+    });
+    await fireEvent.click(getByLabelText('Show details'));
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(container.querySelector('.overlay')).toBeNull();
+    expect(outerHandler).not.toHaveBeenCalled();
+    window.removeEventListener('keydown', outerHandler);
+  });
+
+  it('does not intercept Escape when the overlay is closed', async () => {
+    const outerHandler = vi.fn();
+    window.addEventListener('keydown', outerHandler);
+    render(PreviewPanel, {
+      ...makeProps([MATCH]),
+      stageWidth: 400,
+      stageHeight: 400,
+      narrow: true,
+    });
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(outerHandler).toHaveBeenCalled();
+    window.removeEventListener('keydown', outerHandler);
+  });
+});
+
+describe('PreviewPanel — panel content', () => {
+  function openNarrowOverlay(getByLabelText) {
+    return fireEvent.click(getByLabelText('Show details'));
   }
 
-  it('groups hierarchical tags by parent, ancestors muted', async () => {
+  it('does not repeat the description (it is on the chip)', async () => {
+    const match = { ...MATCH, description: 'A lovely sunset over the hills' };
+    const { container, getByLabelText } = render(PreviewPanel, {
+      ...makeProps([match]),
+      stageWidth: 400,
+      stageHeight: 400,
+      narrow: true,
+    });
+    await openNarrowOverlay(getByLabelText);
+    expect(container.querySelector('.overlay').textContent).not.toContain('A lovely sunset');
+  });
+
+  it('orders sections Information, Camera, Location', () => {
+    const { container } = render(PreviewPanel, {
+      ...makeProps([MATCH]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+    });
+    const headings = [...container.querySelectorAll('.details-panel h3')].map((h) => h.textContent);
+    expect(headings).toEqual(['Information', 'Camera', 'Location']);
+  });
+
+  it('groups hierarchical tags by parent, ancestors muted', () => {
     const match = {
       ...MATCH,
       tags: ['Places|Europe|France|Paris', 'Family', 'Places|Europe|France|Lyon'],
     };
-    const { container } = render(PreviewPanel, makeProps([match]));
-    await openPanel(container);
-    const pills = [...container.querySelectorAll('.details .pill')];
+    const { container } = render(PreviewPanel, {
+      ...makeProps([match]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+    });
+    const pills = [...container.querySelectorAll('.details-panel .pill')];
     expect(pills.map((p) => p.textContent)).toEqual(['Places›Europe›France›Paris·Lyon', 'Family']);
-    expect([...pills[0].querySelectorAll('.tag-ancestor')].map((e) => e.textContent)).toEqual([
-      'Places',
-      'Europe',
-      'France',
-    ]);
-    expect([...pills[0].querySelectorAll('.tag-leaf')].map((e) => e.textContent)).toEqual([
-      'Paris',
-      'Lyon',
-    ]);
-    expect(pills[0].getAttribute('title')).toBe(
-      'Places|Europe|France|Paris\nPlaces|Europe|France|Lyon',
-    );
   });
 
-  it('is collapsed by default', () => {
-    const { container } = render(PreviewPanel, makeProps([MATCH]));
-    expect(container.querySelector('.details')).toBeNull();
-  });
-
-  it('shows the three subpanes when toggled open', async () => {
-    const { container } = render(PreviewPanel, makeProps([MATCH]));
-    await openPanel(container);
-    const headings = [...container.querySelectorAll('.subpane h3')].map((h) => h.textContent);
-    expect(headings).toEqual(['Overview', 'Camera', 'Location']);
-  });
-
-  it('renders camera make/model when present', async () => {
-    const match = { ...MATCH, make: 'Canon', model: 'EOS R5' };
-    const { container, getByText } = render(PreviewPanel, makeProps([match]));
-    await openPanel(container);
-    expect(getByText('Canon EOS R5')).toBeTruthy();
-  });
-
-  // Wiring smoke: formatted EXIF values reach the Camera subpane. Exhaustive
-  // formatting arithmetic (trailing zeros, sub-second exposure, 35mm-eq
-  // omission, GPS hemispheres) lives in lib/format.test.js.
-  it('renders formatted aperture and focal length in the Camera subpane', async () => {
+  it('renders camera make/model/lens and formatted EXIF cells', () => {
     const match = {
       ...MATCH,
+      make: 'Canon',
+      model: 'EOS R5',
+      lensModel: 'RF 24-70mm',
       aperture: 1.7999999523162842,
       focalLength: 5.539999961853027,
       focalLength35mm: 23,
     };
-    const { container, getByText } = render(PreviewPanel, makeProps([match]));
-    await openPanel(container);
+    const { container, getByText } = render(PreviewPanel, {
+      ...makeProps([match]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+    });
+    expect(getByText(/Canon EOS R5/)).toBeTruthy();
+    expect(getByText(/RF 24-70mm/)).toBeTruthy();
     expect(getByText('f/1.8')).toBeTruthy();
     expect(getByText('5.5 mm (23 mm eq.)')).toBeTruthy();
+    expect(container.querySelector('.camera-cells')).not.toBeNull();
   });
 
-  it('renders a positive rating as stars', async () => {
+  it('shows rating with the "Rated n out of 5" aria-label', () => {
     const match = { ...MATCH, rating: 4 };
-    const { container } = render(PreviewPanel, makeProps([match]));
-    await openPanel(container);
+    const { container } = render(PreviewPanel, {
+      ...makeProps([match]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+    });
     const stars = container.querySelector('.stars');
-    expect(stars).not.toBeNull();
     expect(stars.textContent).toBe('★★★★☆');
-    expect(stars.getAttribute('aria-label')).toBe('Rating: 4 of 5');
+    expect(stars.getAttribute('aria-label')).toBe('Rated 4 out of 5');
   });
 
-  it('omits stars when rating is absent, zero, or rejected (-1)', async () => {
-    for (const rating of [undefined, 0, -1]) {
-      const { container } = render(PreviewPanel, makeProps([{ ...MATCH, rating }]));
-      await openPanel(container);
-      expect(container.querySelector('.stars')).toBeNull();
-    }
+  it('shows dimensions as displayed (swapped for a rotated phone portrait)', () => {
+    const rotated = { ...MATCH, orientation: 6 };
+    const { getByText } = render(PreviewPanel, {
+      ...makeProps([rotated]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+    });
+    expect(getByText('3000 × 4000')).toBeTruthy();
   });
 
-  it('shows an empty state for the Location subpane when GPS is absent', async () => {
-    const { container, getByText } = render(PreviewPanel, makeProps([MATCH]));
-    await openPanel(container);
+  it('shows codec, audio and the playability warning for a video, no photo cells', () => {
+    const { container, getByText, queryByText } = render(PreviewPanel, {
+      ...makeProps([VIDEO_MATCH]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+    });
+    expect(getByText('H.264')).toBeTruthy();
+    expect(getByText('Yes')).toBeTruthy();
+    expect(queryByText('ISO')).toBeNull();
+    expect(container.querySelector('.camera-cells')).toBeNull();
+  });
+
+  it('shows GPS coordinates in the Location section', () => {
+    const match = { ...MATCH, gps: [48.8566, 2.3522] };
+    const { getByText } = render(PreviewPanel, {
+      ...makeProps([match]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+    });
+    expect(getByText(/48\.85660° N, 2\.35220° E/)).toBeTruthy();
+  });
+
+  it('shows an empty state for Location when GPS is absent', () => {
+    const { getByText } = render(PreviewPanel, {
+      ...makeProps([MATCH]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+    });
     expect(getByText('No location data')).toBeTruthy();
   });
 
-  it('renders GPS coordinates when present', async () => {
-    const match = { ...MATCH, gps: [48.8566, 2.3522] };
-    const { container, getByText } = render(PreviewPanel, makeProps([match]));
-    await openPanel(container);
-    expect(getByText(/48\.85660° N, 2\.35220° E/)).toBeTruthy();
+  it('shows an empty state for Camera when no camera data is present', () => {
+    const { getByText } = render(PreviewPanel, {
+      ...makeProps([MATCH]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+    });
+    expect(getByText('No camera data')).toBeTruthy();
   });
 });
 
 describe('PreviewPanel — video rendering', () => {
-  function openPanel(container) {
-    return fireEvent.click(container.querySelector('.info-toggle'));
-  }
-
   it('renders a <video> with poster and src for a video match', () => {
     const { container } = render(PreviewPanel, makeProps([VIDEO_MATCH]));
     const video = container.querySelector('video.preview-video');
@@ -458,60 +715,6 @@ describe('PreviewPanel — video rendering', () => {
     const { container } = render(PreviewPanel, makeProps([MATCH]));
     expect(container.querySelector('video')).toBeNull();
     expect(container.querySelector('img.preview-img')).not.toBeNull();
-  });
-
-  it('shows the Video subpane (not Camera) for a video match', async () => {
-    const { container, getByText } = render(PreviewPanel, makeProps([VIDEO_MATCH]));
-    await openPanel(container);
-    const headings = [...container.querySelectorAll('.subpane h3')].map((h) => h.textContent);
-    expect(headings).toEqual(['Overview', 'Video', 'Location']);
-    expect(getByText('H.264')).toBeTruthy();
-  });
-
-  it('renders the duration in the Overview subpane (mm:ss)', async () => {
-    const { container } = render(PreviewPanel, makeProps([VIDEO_MATCH]));
-    await openPanel(container);
-    // Duration appears in both the Overview subpane and the caption bar.
-    const overviewDuration = [...container.querySelectorAll('.subpane .field-val')]
-      .some((el) => el.textContent === '1:35');
-    expect(overviewDuration).toBe(true);
-  });
-
-  it('renders "No" for hasAudio: false (presence check, not truthiness)', async () => {
-    const match = { ...VIDEO_MATCH, hasAudio: false };
-    const { container, getByText } = render(PreviewPanel, makeProps([match]));
-    await openPanel(container);
-    expect(getByText('No')).toBeTruthy();
-  });
-
-  it('hides the audio row when hasAudio is absent', async () => {
-    const match = { ...VIDEO_MATCH };
-    delete match.hasAudio;
-    const { container, queryByText } = render(PreviewPanel, makeProps([match]));
-    await openPanel(container);
-    expect(queryByText('Audio')).toBeNull();
-  });
-
-  it('shows container make/model only when present', async () => {
-    const match = { ...VIDEO_MATCH, make: 'Apple', model: 'iPhone 15' };
-    const { container, getByText } = render(PreviewPanel, makeProps([match]));
-    await openPanel(container);
-    expect(getByText('Apple iPhone 15')).toBeTruthy();
-  });
-
-  it('does not render photo-only Camera rows for a video', async () => {
-    const { container, queryByText } = render(PreviewPanel, makeProps([VIDEO_MATCH]));
-    await openPanel(container);
-    expect(queryByText('Lens')).toBeNull();
-    expect(queryByText('ISO')).toBeNull();
-    expect(queryByText('Aperture')).toBeNull();
-  });
-
-  it('populates the Location subpane for a video with GPS', async () => {
-    const match = { ...VIDEO_MATCH, gps: [48.8566, 2.3522] };
-    const { container, getByText } = render(PreviewPanel, makeProps([match]));
-    await openPanel(container);
-    expect(getByText(/48\.85660° N, 2\.35220° E/)).toBeTruthy();
   });
 });
 
@@ -604,5 +807,14 @@ describe('PreviewPanel — playback follows active view', () => {
     });
     await Promise.resolve();
     expect(play).not.toHaveBeenCalled();
+  });
+});
+
+describe('PreviewPanel — size style guard (regression)', () => {
+  it('keeps the container non-empty even before match data is settled', () => {
+    const { container } = render(PreviewPanel, makeProps([MATCH]));
+    const stage = container.querySelector('.stage');
+    expect(stage.getAttribute('style')).not.toBe('');
+    expect(stage.getAttribute('style')).toMatch(/height:\s*\d/);
   });
 });

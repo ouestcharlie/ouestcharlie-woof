@@ -15,11 +15,9 @@
   "preview_details": "詳細",
   "preview_show_details": "詳細を表示",
   "preview_close_details": "詳細を閉じる",
-  "preview_overview": "概要",
   "preview_camera": "カメラ",
   "preview_location": "位置情報",
-  "preview_rating": "評価：5 段階中 {rating}",
-  "preview_video": "動画",
+  "preview_rating": "評価：5 段階中 {n}",
   "preview_audio_yes": "はい",
   "preview_audio_no": "いいえ",
   "preview_codec_warning": "このブラウザでは {codec} 動画を再生できない場合があります",
@@ -60,5 +58,7 @@
   "indexing_failed_title": "インデックス失敗",
   "error_unknown": "不明なエラー",
   "grid_alt_photo": "写真、{date}",
-  "grid_alt_video": "動画、{date}"
+  "grid_alt_video": "動画、{date}",
+  "preview_resize_details": "詳細のサイズを変更",
+  "preview_information": "情報"
 }

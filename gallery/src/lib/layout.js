@@ -95,6 +95,16 @@ export function inlineStageHeight(width, tallest = 0) {
 const ROTATED_ORIENTATIONS = new Set([5, 6, 7, 8]);
 
 /**
+ * True when EXIF `orientation` displays the stored image turned by 90°
+ * (sensor width/height swapped on screen).
+ * @param {number | null | undefined} orientation
+ * @returns {boolean}
+ */
+export function isRotated90(orientation) {
+  return ROTATED_ORIENTATIONS.has(orientation);
+}
+
+/**
  * Displayed width ÷ height of an item, from its stored (sensor) `width` and
  * `height` and its EXIF `orientation`: a phone portrait is often stored
  * landscape with orientation 6, so orientations 5–8 swap the axes.
@@ -103,9 +113,50 @@ const ROTATED_ORIENTATIONS = new Set([5, 6, 7, 8]);
  */
 export function displayedAspectRatio(item) {
   if (!(item?.width > 0 && item?.height > 0)) return null;
-  return ROTATED_ORIENTATIONS.has(item.orientation)
+  return isRotated90(item.orientation)
     ? item.height / item.width
     : item.width / item.height;
+}
+
+// Breakpoint below which the details panel becomes a Details button + full-
+// stage overlay instead of a docked side panel. The single source of truth:
+// no media query duplicates it in CSS.
+export const NARROW_BREAKPOINT = 600;
+
+// Details panel width: default, clamp bounds (upper bound also capped to half
+// the view width — see clampDetailsWidth).
+export const DETAILS_DEFAULT_WIDTH = 340;
+export const DETAILS_MIN_WIDTH = 240;
+export const DETAILS_MAX_WIDTH = 560;
+
+// Width of the drag/resize separator between the photo area and the panel.
+export const DETAILS_SEPARATOR_WIDTH = 9;
+
+/**
+ * Clamp a details panel width to [DETAILS_MIN_WIDTH, min(DETAILS_MAX_WIDTH,
+ * viewWidth / 2)], so the panel never takes more than half the view.
+ * @param {number} width
+ * @param {number} viewWidth
+ * @returns {number}
+ */
+export function clampDetailsWidth(width, viewWidth) {
+  const max = Math.min(DETAILS_MAX_WIDTH, viewWidth / 2);
+  return Math.max(DETAILS_MIN_WIDTH, Math.min(width, max));
+}
+
+/**
+ * Width left for the photo area: the whole stage when narrow (overlay mode,
+ * no docked panel), stage width minus the panel and separator when docked.
+ * Computed, never measured, so the photo narrows/widens as the panel is
+ * resized without an extra layout pass.
+ * @param {number} stageWidth
+ * @param {boolean} narrow
+ * @param {number} panelWidth
+ * @returns {number}
+ */
+export function photoAreaWidth(stageWidth, narrow, panelWidth) {
+  if (narrow) return stageWidth;
+  return Math.max(0, stageWidth - panelWidth - DETAILS_SEPARATOR_WIDTH);
 }
 
 /**

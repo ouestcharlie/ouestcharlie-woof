@@ -3,6 +3,7 @@
 // use `{#if}` to omit empty rows.
 
 import { getLocale } from '../paraglide/runtime.js';
+import { isRotated90 } from './layout.js';
 
 /**
  * Format an ISO datetime string to a locale-aware human-readable form.
@@ -27,8 +28,13 @@ export function formatShortDate(raw) {
   return d.toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' });
 }
 
+// Dimensions as displayed: the stored (sensor) width/height, swapped for
+// EXIF orientations 5–8 (a phone portrait stored landscape) — same rule as
+// displayedAspectRatio in lib/layout.js.
 export function formatDimensions(m) {
-  return m?.width && m?.height ? `${m.width} × ${m.height}` : null;
+  if (!(m?.width > 0 && m?.height > 0)) return null;
+  const [w, h] = isRotated90(m.orientation) ? [m.height, m.width] : [m.width, m.height];
+  return `${w} × ${h}`;
 }
 
 export function formatCamera(m) {

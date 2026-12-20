@@ -67,6 +67,18 @@ describe('formatDimensions / formatCamera', () => {
   it('returns null for partial dimensions', () => {
     expect(formatDimensions({ width: 4000 })).toBeNull();
   });
+  it('keeps sensor order for orientation 1 (normal)', () => {
+    expect(formatDimensions({ width: 4000, height: 3000, orientation: 1 })).toBe('4000 × 3000');
+  });
+  it('keeps sensor order for orientation 3 (180°, no axis swap)', () => {
+    expect(formatDimensions({ width: 4000, height: 3000, orientation: 3 })).toBe('4000 × 3000');
+  });
+  it('keeps sensor order when orientation is absent', () => {
+    expect(formatDimensions({ width: 4000, height: 3000 })).toBe('4000 × 3000');
+  });
+  it.each([5, 6, 7, 8])('swaps width/height for orientation %i (90° rotation)', (orientation) => {
+    expect(formatDimensions({ width: 4000, height: 3000, orientation })).toBe('3000 × 4000');
+  });
   it('joins make and model', () => {
     expect(formatCamera({ make: 'Canon', model: 'EOS R5' })).toBe('Canon EOS R5');
   });
