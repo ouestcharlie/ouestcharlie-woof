@@ -54,7 +54,7 @@
     <p class="error" role="status">{error}</p>
   {:else}
     {#if before}
-      <div class="side" class:hidden aria-hidden={hidden}>{@render before()}</div>
+      <div class="side before" class:hidden aria-hidden={hidden}>{@render before()}</div>
     {/if}
     <div class="controls" class:hidden aria-hidden={hidden}>
       <button
@@ -84,7 +84,7 @@
       </button>
     </div>
     {#if after}
-      <div class="side" class:hidden aria-hidden={hidden}>{@render after()}</div>
+      <div class="side after" class:hidden aria-hidden={hidden}>{@render after()}</div>
     {/if}
   {/if}
 </footer>
@@ -120,6 +120,16 @@
     flex: 1;
     min-width: 0;
     overflow: hidden;
+  }
+
+  /* Breathing room between the strip and the controls; the strip measures
+     its width inside this padding, so the thumbnail count accounts for it. */
+  .side.before {
+    padding-right: 16px;
+  }
+
+  .side.after {
+    padding-left: 16px;
   }
 
   .side.hidden {
