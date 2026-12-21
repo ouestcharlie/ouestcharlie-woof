@@ -453,6 +453,24 @@ describe('PreviewPanel — docked panel (narrow: false)', () => {
     expect(container.querySelector('.details-panel').style.width).toBe('214px');
   });
 
+  it('arrow keys on the focused separator resize the panel only, without stepping the photo', async () => {
+    const onNavigate = vi.fn();
+    const { container } = render(PreviewPanel, {
+      ...makeProps([MATCH, MATCH2], 0),
+      onNavigate,
+      active: true,
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+    });
+    const sep = container.querySelector('[role="separator"]');
+    await fireEvent.keyDown(sep, { key: 'ArrowLeft' });
+    await fireEvent.keyDown(sep, { key: 'ArrowRight' });
+    await fireEvent.keyDown(sep, { key: 'ArrowRight' });
+    expect(container.querySelector('.details-panel').style.width).toBe('214px');
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
   it('clamps the width to [200, min(560, viewWidth/2)], then collapses at 200 on ArrowRight', async () => {
     const { container } = render(PreviewPanel, {
       ...makeProps([MATCH]),

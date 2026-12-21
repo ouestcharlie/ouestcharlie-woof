@@ -351,8 +351,10 @@
   // The panel is kept mounted while hidden (to preserve image load state), so
   // ignore arrow keys unless the preview is the active view — otherwise grid
   // browsing would silently advance the selection in the background.
+  // A key already handled by a focused control (the details splitter resizes
+  // with the arrows and calls preventDefault) does not also step the photo.
   function onKeydown(e) {
-    if (!active) return;
+    if (!active || e.defaultPrevented) return;
     if (e.key === 'ArrowLeft')  { e.preventDefault(); prev(); }
     if (e.key === 'ArrowRight') { e.preventDefault(); next(); }
   }
@@ -707,7 +709,6 @@
     <section class="subpane" class:bordered={narrow}>
       <h3 class:visually-hidden={narrow}>{m.preview_location()}</h3>
       {#if gpsLine}
-        <div class="map-placeholder" aria-hidden="true"></div>
         <div class="field"><span class="field-val">{gpsLine}</span></div>
       {:else}
         <div class="field empty">{m.preview_no_location()}</div>
@@ -1228,15 +1229,5 @@
 
   .tag-leaf {
     font-weight: var(--font-weight-medium, 500);
-  }
-
-  /* Map placeholder: aspect-ratio keeps it sized from width alone — never a
-     percentage height, which would be indefinite in the MCP iframe. */
-  .map-placeholder {
-    width: 100%;
-    aspect-ratio: 16 / 9;
-    border-radius: 8px;
-    margin-bottom: 0.5rem;
-    background: var(--color-background-secondary);
   }
 </style>
