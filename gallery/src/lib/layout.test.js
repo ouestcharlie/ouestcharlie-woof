@@ -16,6 +16,12 @@ import {
   BAND_HEIGHT,
   ROWS,
   thumbsPerSide,
+  clampDetailsWidth,
+  photoAreaWidth,
+  snapDetailsWidth,
+  DETAILS_MIN_WIDTH,
+  DETAILS_MAX_WIDTH,
+  DETAILS_SEPARATOR_WIDTH,
 } from './layout.js';
 
 describe('chatColumns', () => {
@@ -201,6 +207,50 @@ describe('displayedAspectRatio', () => {
     expect(displayedAspectRatio(null)).toBeNull();
     expect(displayedAspectRatio({ width: 4000 })).toBeNull();
     expect(displayedAspectRatio({ height: 0, width: 0, orientation: 6 })).toBeNull();
+  });
+});
+
+describe('clampDetailsWidth', () => {
+  it('clamps to [DETAILS_MIN_WIDTH, min(DETAILS_MAX_WIDTH, viewWidth / 2)]', () => {
+    expect(clampDetailsWidth(100, 2000)).toBe(DETAILS_MIN_WIDTH);
+    expect(clampDetailsWidth(1000, 2000)).toBe(DETAILS_MAX_WIDTH);
+    expect(clampDetailsWidth(1000, 700)).toBe(350);
+  });
+
+  it('leaves 0 (collapsed) as 0, never turning it back into DETAILS_MIN_WIDTH', () => {
+    expect(clampDetailsWidth(0, 2000)).toBe(0);
+    expect(clampDetailsWidth(-10, 2000)).toBe(0);
+  });
+});
+
+describe('snapDetailsWidth', () => {
+  it('holds at DETAILS_MIN_WIDTH between the collapse threshold and the minimum', () => {
+    expect(snapDetailsWidth(150, 2000)).toBe(DETAILS_MIN_WIDTH);
+    expect(snapDetailsWidth(101, 2000)).toBe(DETAILS_MIN_WIDTH);
+  });
+
+  it('collapses to 0 below half the minimum width', () => {
+    expect(snapDetailsWidth(99, 2000)).toBe(0);
+    expect(snapDetailsWidth(0, 2000)).toBe(0);
+  });
+
+  it('clamps normally at or above the minimum', () => {
+    expect(snapDetailsWidth(DETAILS_MIN_WIDTH, 2000)).toBe(DETAILS_MIN_WIDTH);
+    expect(snapDetailsWidth(1000, 700)).toBe(350);
+  });
+});
+
+describe('photoAreaWidth', () => {
+  it('is the whole stage when narrow', () => {
+    expect(photoAreaWidth(1000, true, 230)).toBe(1000);
+  });
+
+  it('subtracts the panel width and the separator when docked', () => {
+    expect(photoAreaWidth(1000, false, 230)).toBe(1000 - 230 - DETAILS_SEPARATOR_WIDTH);
+  });
+
+  it('subtracts only the separator when the panel is collapsed (width 0)', () => {
+    expect(photoAreaWidth(1000, false, 0)).toBe(1000 - DETAILS_SEPARATOR_WIDTH);
   });
 });
 

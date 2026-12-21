@@ -430,9 +430,11 @@ describe('PreviewPanel — docked panel (narrow: false)', () => {
     const sep = container.querySelector('[role="separator"]');
     expect(sep.getAttribute('aria-orientation')).toBe('vertical');
     expect(sep.getAttribute('aria-valuenow')).toBe('230');
-    expect(sep.getAttribute('aria-valuemin')).toBe('200');
+    expect(sep.getAttribute('aria-valuemin')).toBe('0');
     expect(sep.getAttribute('aria-valuemax')).toBe('500'); // min(560, 1000/2)
     expect(sep.getAttribute('aria-label')).toBe('Resize details');
+    expect(sep.getAttribute('aria-controls')).toBe('details-panel');
+    expect(sep.getAttribute('aria-expanded')).toBe('true');
     expect(sep.getAttribute('tabindex')).toBe('0');
   });
 
@@ -451,7 +453,7 @@ describe('PreviewPanel — docked panel (narrow: false)', () => {
     expect(container.querySelector('.details-panel').style.width).toBe('214px');
   });
 
-  it('clamps the width to [200, min(560, viewWidth/2)]', async () => {
+  it('clamps the width to [200, min(560, viewWidth/2)], then collapses at 200 on ArrowRight', async () => {
     const { container } = render(PreviewPanel, {
       ...makeProps([MATCH]),
       stageWidth: 1000,
@@ -459,10 +461,148 @@ describe('PreviewPanel — docked panel (narrow: false)', () => {
       narrow: false,
     });
     const sep = container.querySelector('[role="separator"]');
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 2; i++) {
       await fireEvent.keyDown(sep, { key: 'ArrowRight' });
     }
     expect(container.querySelector('.details-panel').style.width).toBe('200px');
+    // One more ArrowRight at the minimum collapses the panel.
+    await fireEvent.keyDown(sep, { key: 'ArrowRight' });
+    expect(container.querySelector('.details-panel')).toBeNull();
+  });
+});
+
+describe('PreviewPanel — collapsible docked panel', () => {
+  beforeEach(() => { sessionStorage.clear(); });
+
+  function renderDocked(extra = {}) {
+    return render(PreviewPanel, {
+      ...makeProps([MATCH]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+      sessionId: 'sess-collapse',
+      ...extra,
+    });
+  }
+
+  async function dragTo(sep, dx) {
+    await fireEvent.pointerDown(sep, { clientX: 0, pointerId: 1 });
+    // Dragging left (negative dx) widens the panel; positive dx narrows it.
+    await fireEvent.pointerMove(sep, { clientX: dx, buttons: 1 });
+  }
+
+  it('holds the panel at 200px when dragged just past the minimum', async () => {
+    const { container } = renderDocked();
+    const sep = container.querySelector('[role="separator"]');
+    // Default width 230: dragging right by 60 requests 170 (below MIN,
+    // above the 100px collapse threshold) — holds at 200.
+    await dragTo(sep, 60);
+    expect(container.querySelector('.details-panel').style.width).toBe('200px');
+    expect(sep.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('collapses the panel when dragged below the collapse threshold (requested width < 100px)', async () => {
+    const { container } = renderDocked();
+    const sep = container.querySelector('[role="separator"]');
+    // Default width 230: dragging right by 150 requests 80, below the
+    // threshold.
+    await dragTo(sep, 150);
+    expect(container.querySelector('.details-panel')).toBeNull();
+    expect(sep.getAttribute('aria-expanded')).toBe('false');
+    expect(sep.getAttribute('aria-valuenow')).toBe('0');
+    // The photo area gets the whole stage minus just the separator.
+    const photoArea = container.querySelector('.photo-area');
+    expect(photoArea.style.width).toBe('994px');
+  });
+
+  it('reopens at 200px when dragged back past the threshold after collapsing', async () => {
+    const { container } = renderDocked();
+    const sep = container.querySelector('[role="separator"]');
+    await dragTo(sep, 150);
+    expect(container.querySelector('.details-panel')).toBeNull();
+    // From the collapsed pointer-down baseline (0), drag left (negative dx)
+    // to request a positive width past the threshold.
+    await fireEvent.pointerDown(sep, { clientX: 0, pointerId: 1 });
+    await fireEvent.pointerMove(sep, { clientX: -150, buttons: 1 });
+    expect(container.querySelector('.details-panel').style.width).toBe('200px');
+  });
+
+  it('Enter toggles collapsed, reopening at the width from before collapsing', async () => {
+    const { container } = renderDocked();
+    const sep = container.querySelector('[role="separator"]');
+    await fireEvent.keyDown(sep, { key: 'Enter' });
+    expect(container.querySelector('.details-panel')).toBeNull();
+    await fireEvent.keyDown(sep, { key: 'Enter' });
+    expect(container.querySelector('.details-panel').style.width).toBe(`${DETAILS_DEFAULT_WIDTH}px`);
+  });
+
+  it('double-click toggles collapsed, reopening at the width from before collapsing', async () => {
+    const { container } = renderDocked();
+    const sep = container.querySelector('[role="separator"]');
+    await fireEvent.dblClick(sep);
+    expect(container.querySelector('.details-panel')).toBeNull();
+    await fireEvent.dblClick(sep);
+    expect(container.querySelector('.details-panel').style.width).toBe(`${DETAILS_DEFAULT_WIDTH}px`);
+  });
+
+  it('ArrowRight at 200px collapses; ArrowLeft when collapsed reopens at 200px', async () => {
+    const { container } = renderDocked();
+    const sep = container.querySelector('[role="separator"]');
+    await fireEvent.keyDown(sep, { key: 'ArrowRight' }); // 230 -> 214
+    await fireEvent.keyDown(sep, { key: 'ArrowRight' }); // 214 -> 200
+    expect(container.querySelector('.details-panel').style.width).toBe('200px');
+    await fireEvent.keyDown(sep, { key: 'ArrowRight' }); // 200 -> collapsed
+    expect(container.querySelector('.details-panel')).toBeNull();
+    await fireEvent.keyDown(sep, { key: 'ArrowLeft' }); // collapsed -> 200
+    expect(container.querySelector('.details-panel').style.width).toBe('200px');
+  });
+
+  it('saves collapsed as 0 and reads it back; a new session starts open at the default width', async () => {
+    const { container, unmount } = renderDocked();
+    const sep = container.querySelector('[role="separator"]');
+    await fireEvent.keyDown(sep, { key: 'Enter' });
+    expect(sessionStorage.getItem('woof.detailsWidth.sess-collapse')).toBe('0');
+    unmount();
+
+    const { container: again } = renderDocked();
+    expect(again.querySelector('.details-panel')).toBeNull();
+
+    const { container: freshSession } = renderDocked({ sessionId: 'sess-collapse-2' });
+    expect(freshSession.querySelector('.details-panel').style.width).toBe(`${DETAILS_DEFAULT_WIDTH}px`);
+  });
+
+  it('keeps working in memory when storage throws', async () => {
+    const original = window.sessionStorage;
+    Object.defineProperty(window, 'sessionStorage', {
+      value: {
+        getItem: () => { throw new Error('denied'); },
+        setItem: () => { throw new Error('denied'); },
+      },
+      configurable: true,
+    });
+    try {
+      const { container } = renderDocked();
+      const sep = container.querySelector('[role="separator"]');
+      await fireEvent.keyDown(sep, { key: 'Enter' });
+      expect(container.querySelector('.details-panel')).toBeNull();
+    } finally {
+      Object.defineProperty(window, 'sessionStorage', { value: original, configurable: true });
+    }
+  });
+
+  it('narrow mode with a stored collapsed (0) width: Details button and overlay work as today', async () => {
+    sessionStorage.setItem('woof.detailsWidth.sess-collapse', '0');
+    const { container, getByLabelText } = render(PreviewPanel, {
+      ...makeProps([MATCH]),
+      stageWidth: 400,
+      stageHeight: 400,
+      narrow: true,
+      sessionId: 'sess-collapse',
+    });
+    expect(container.querySelector('.details-panel')).toBeNull();
+    const toggle = getByLabelText('Show details');
+    await fireEvent.click(toggle);
+    expect(container.querySelector('.overlay')).not.toBeNull();
   });
 });
 
@@ -707,16 +847,86 @@ describe('PreviewPanel — panel content', () => {
     expect(getByText('3000 × 4000')).toBeTruthy();
   });
 
-  it('shows codec, audio and the playability warning for a video, no photo cells', () => {
+  it('shows a video\'s codec and audio as pills, like a photo\'s camera cells', () => {
     const { container, getByText, queryByText } = render(PreviewPanel, {
       ...makeProps([VIDEO_MATCH]),
       stageWidth: 1000,
       stageHeight: 400,
       narrow: false,
     });
-    expect(getByText('H.264')).toBeTruthy();
-    expect(getByText('Yes')).toBeTruthy();
+    expect(container.querySelector('.camera-cells')).not.toBeNull();
+    const cells = [...container.querySelectorAll('.camera-cells .cell')];
+    expect(cells).toHaveLength(2);
+    expect(getByText('H.264').closest('.cell').querySelector('.cell-key').textContent).toBe('Codec');
+    expect(getByText('Yes').closest('.cell').querySelector('.cell-key').textContent).toBe('Audio');
     expect(queryByText('ISO')).toBeNull();
+  });
+
+  it('shows the HEVC short label in the pill, the full name in its title', () => {
+    const hevc = { ...VIDEO_MATCH, videoCodec: 'hevc' };
+    const { getByText } = render(PreviewPanel, {
+      ...makeProps([hevc]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+    });
+    const codecCell = getByText('HEVC').closest('.cell');
+    expect(codecCell.getAttribute('title')).toBe('H.265 / HEVC');
+  });
+
+  it('shows a cross icon and "No" accessible text when hasAudio is false', () => {
+    const silent = { ...VIDEO_MATCH, hasAudio: false };
+    const { getByText } = render(PreviewPanel, {
+      ...makeProps([silent]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+    });
+    expect(getByText('No')).toBeTruthy();
+    const audioCell = getByText('No').closest('.cell');
+    expect(audioCell.querySelector('svg')).not.toBeNull();
+  });
+
+  it('renders no audio pill when hasAudio is unknown (null)', () => {
+    const unknown = { ...VIDEO_MATCH, hasAudio: null };
+    const { container, queryByText } = render(PreviewPanel, {
+      ...makeProps([unknown]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+    });
+    expect(queryByText('Audio')).toBeNull();
+    expect(container.querySelectorAll('.camera-cells .cell')).toHaveLength(1);
+  });
+
+  it('shows the playability warning below the pills and a mark on the codec pill for an unplayable codec', () => {
+    const orig = HTMLMediaElement.prototype.canPlayType;
+    HTMLMediaElement.prototype.canPlayType = () => '';
+    try {
+      const hevc = { ...VIDEO_MATCH, videoCodec: 'hevc' };
+      const { container, getByText } = render(PreviewPanel, {
+        ...makeProps([hevc]),
+        stageWidth: 1000,
+        stageHeight: 400,
+        narrow: false,
+      });
+      expect(container.querySelector('.codec-warn')).not.toBeNull();
+      const codecCell = getByText('HEVC').closest('.cell');
+      expect(codecCell.querySelector('.codec-mark')).not.toBeNull();
+    } finally {
+      HTMLMediaElement.prototype.canPlayType = orig;
+    }
+  });
+
+  it('shows the "No camera data" empty state when a video has neither codec nor audio data', () => {
+    const bare = { ...VIDEO_MATCH, videoCodec: null, hasAudio: null };
+    const { getByText, container } = render(PreviewPanel, {
+      ...makeProps([bare]),
+      stageWidth: 1000,
+      stageHeight: 400,
+      narrow: false,
+    });
+    expect(getByText('No camera data')).toBeTruthy();
     expect(container.querySelector('.camera-cells')).toBeNull();
   });
 

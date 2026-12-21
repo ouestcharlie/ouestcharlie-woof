@@ -93,6 +93,17 @@ export function codecLabel(codec) {
   return codec;
 }
 
+// Short form of codecLabel, for display in a narrow pill (the full name goes
+// in the pill's title instead): "H.264" and "HEVC" rather than
+// "H.265 / HEVC".
+export function codecShortLabel(codec) {
+  if (!codec) return null;
+  const c = codec.toLowerCase();
+  if (c === 'h264' || c === 'avc' || c === 'avc1') return 'H.264';
+  if (c === 'hevc' || c === 'h265' || c === 'hvc1' || c === 'hev1') return 'HEVC';
+  return codec;
+}
+
 // True when the current browser can't decode the source codec, so a <video>
 // would silently fail to play (the HEVC-in-a-non-Safari-browser case).
 export function codecUnplayable(codec) {

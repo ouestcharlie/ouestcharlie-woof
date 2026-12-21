@@ -11,6 +11,7 @@
     formatFocalActual,
     formatDuration,
     codecLabel,
+    codecShortLabel,
     codecUnplayable,
     formatGps,
     truncate,
@@ -23,6 +24,7 @@
     displayedAspectRatio,
     photoAreaWidth,
     clampDetailsWidth,
+    snapDetailsWidth,
     DETAILS_DEFAULT_WIDTH,
     DETAILS_MIN_WIDTH,
     DETAILS_MAX_WIDTH,
@@ -157,28 +159,61 @@
     savePanelWidth(panelWidth);
   }
 
+  // Width the panel had before it was last collapsed, for reopening (Enter,
+  // double-click, or dragging back past the collapse threshold). Starts at
+  // the default: a panel that has never been collapsed this session reopens
+  // there if somehow asked to.
+  let lastOpenWidth = $state(DETAILS_DEFAULT_WIDTH);
+
+  function collapsePanel() {
+    if (panelWidth > 0) lastOpenWidth = panelWidth;
+    setPanelWidth(0);
+  }
+
+  // Enter and double-click: reopen at the width the panel had before
+  // collapsing (unlike ArrowLeft, which always reopens at DETAILS_MIN_WIDTH).
+  function toggleCollapsed() {
+    if (panelWidth === 0) setPanelWidth(lastOpenWidth);
+    else collapsePanel();
+  }
+
   const ARROW_STEP = 16;
   function onSeparatorKeydown(e) {
-    if (e.key === 'ArrowLeft') { e.preventDefault(); setPanelWidth(panelWidth + ARROW_STEP); }
-    if (e.key === 'ArrowRight') { e.preventDefault(); setPanelWidth(panelWidth - ARROW_STEP); }
+    if (e.key === 'Enter') { e.preventDefault(); toggleCollapsed(); return; }
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      if (panelWidth === 0) setPanelWidth(DETAILS_MIN_WIDTH);
+      else setPanelWidth(panelWidth + ARROW_STEP);
+    }
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      if (panelWidth === DETAILS_MIN_WIDTH) collapsePanel();
+      else setPanelWidth(panelWidth - ARROW_STEP);
+    }
   }
 
   // Drag-resize: pointer capture so the drag survives leaving the handle.
+  // Dragging right past DETAILS_MIN_WIDTH holds the panel there until past
+  // half of it further, then it collapses to 0 (snapDetailsWidth) — no width
+  // between 0 and DETAILS_MIN_WIDTH is ever shown.
   let dragStartX = 0;
   let dragStartWidth = 0;
   function onSeparatorPointerDown(e) {
     dragStartX = e.clientX;
     dragStartWidth = panelWidth;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    e.currentTarget.setPointerCapture?.(e.pointerId);
   }
   function onSeparatorPointerMove(e) {
     if (e.buttons === 0) return;
     // The panel sits right of the separator: dragging left (negative dx)
     // widens it.
-    setPanelWidth(dragStartWidth - (e.clientX - dragStartX));
+    const requested = dragStartWidth - (e.clientX - dragStartX);
+    const snapped = snapDetailsWidth(requested, stageWidth);
+    if (snapped === 0 && panelWidth > 0) lastOpenWidth = panelWidth;
+    setPanelWidth(snapped);
   }
   function onSeparatorPointerUp(e) {
-    e.currentTarget.releasePointerCapture(e.pointerId);
+    e.currentTarget.releasePointerCapture?.(e.pointerId);
   }
 
   function openOverlay() {
@@ -380,11 +415,14 @@
   let cameraLine = $derived(formatCamera(match));
   let gpsLine = $derived(formatGps(match?.gps));
   let durationLine = $derived(isVideo ? formatDuration(match?.durationSeconds) : null);
-  let codecName = $derived(isVideo ? codecLabel(match?.videoCodec) : null);
+  let codecName = $derived(isVideo ? codecShortLabel(match?.videoCodec) : null);
+  let codecFullName = $derived(isVideo ? codecLabel(match?.videoCodec) : null);
   let codecWarn = $derived(isVideo && codecUnplayable(match?.videoCodec));
   let noCameraData = $derived(
-    !isVideo && !cameraLine && !match?.lensModel && match?.isoSpeed == null
-      && match?.aperture == null && match?.exposureTime == null && match?.focalLength == null,
+    isVideo
+      ? !codecName && match?.hasAudio == null
+      : !cameraLine && !match?.lensModel && match?.isoSpeed == null
+        && match?.aperture == null && match?.exposureTime == null && match?.focalLength == null,
   );
 
   onMount(() => {
@@ -515,27 +553,39 @@
              recognized exception to the usual non-interactive-element rules. -->
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <!-- aria-expanded on role="separator" is non-standard but part of the
+             WAI-ARIA window-splitter pattern this collapsible panel follows:
+             svelte-ignore the a11y lint for it. -->
+        <!-- svelte-ignore a11y_role_supports_aria_props -->
         <div
           class="separator"
           role="separator"
           aria-orientation="vertical"
           aria-valuenow={Math.round(panelWidth)}
-          aria-valuemin={DETAILS_MIN_WIDTH}
+          aria-valuemin={0}
           aria-valuemax={Math.round(detailsMaxWidth)}
           aria-label={m.preview_resize_details()}
+          aria-controls="details-panel"
+          aria-expanded={panelWidth > 0}
           tabindex="0"
           onkeydown={onSeparatorKeydown}
           onpointerdown={onSeparatorPointerDown}
           onpointermove={onSeparatorPointerMove}
           onpointerup={onSeparatorPointerUp}
+          ondblclick={toggleCollapsed}
         ></div>
 
-        <!-- Docked details panel: always visible, same height as the stage. -->
-        <aside class="details-panel" style="width: {panelWidth}px; height: {stageHeight}px">
-          <div class="panel-scroll">
-            {@render panelSections()}
-          </div>
-        </aside>
+        <!-- Docked details panel: always visible while open, same height as
+             the stage. Collapsed (panelWidth 0): not rendered at all, so its
+             content leaves the tab order and the accessibility tree — the
+             separator (above) stays, to reopen it. -->
+        {#if panelWidth > 0}
+          <aside id="details-panel" class="details-panel" style="width: {panelWidth}px; height: {stageHeight}px">
+            <div class="panel-scroll">
+              {@render panelSections()}
+            </div>
+          </aside>
+        {/if}
       {/if}
     {/if}
   </div>
@@ -584,22 +634,43 @@
     {#if isVideo}
       <section class="subpane" class:bordered={narrow}>
         <h3 class:visually-hidden={narrow}>{m.preview_camera()}</h3>
-        <div class="fields">
-        {#if codecName}
-          <div class="field">
-            <span class="field-key">{m.field_codec()}</span>
-            <span class="field-val">
-              {codecName}
-              {#if codecWarn}
-                <span class="codec-warn">{m.preview_codec_warning({ codec: codecName })}</span>
-              {/if}
-            </span>
+        {#if !noCameraData}
+          <div class="camera-cells">
+            {#if codecName}
+              <div class="cell" title={codecFullName}>
+                <span class="cell-val">
+                  {codecName}
+                  {#if codecWarn}
+                    <span class="codec-mark" aria-hidden="true">!</span>
+                  {/if}
+                </span>
+                <span class="cell-key">{m.field_codec()}</span>
+              </div>
+            {/if}
+            {#if match.hasAudio != null}
+              <div class="cell">
+                <span class="cell-val audio-val">
+                  {#if match.hasAudio}
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3 8.5l3 3 7-8" />
+                    </svg>
+                  {:else}
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M4 4l8 8M12 4l-8 8" />
+                    </svg>
+                  {/if}
+                  <span class="visually-hidden">{match.hasAudio ? m.preview_audio_yes() : m.preview_audio_no()}</span>
+                </span>
+                <span class="cell-key">{m.field_audio()}</span>
+              </div>
+            {/if}
           </div>
+          {#if codecWarn}
+            <div class="codec-warn">{m.preview_codec_warning({ codec: codecName })}</div>
+          {/if}
+        {:else}
+          <div class="field empty">{m.preview_no_camera()}</div>
         {/if}
-        {#if match.hasAudio != null}
-          <div class="field"><span class="field-key">{m.field_audio()}</span><span class="field-val">{match.hasAudio ? m.preview_audio_yes() : m.preview_audio_no()}</span></div>
-        {/if}
-        </div>
       </section>
     {:else}
       <section class="subpane" class:bordered={narrow}>
@@ -1079,13 +1150,38 @@
     opacity: 0.6;
   }
 
-  /* Inline playability warning next to the codec row. */
+  /* Playability warning text, full width below the pills. */
   .codec-warn {
     display: block;
-    margin-top: 0.15rem;
+    margin-top: 0.4rem;
     font-size: 0.72rem;
     color: #f5a623;
     opacity: 0.9;
+  }
+
+  /* Small warning mark on the codec pill, linking it to .codec-warn below. */
+  .codec-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 12px;
+    height: 12px;
+    margin-left: 0.2em;
+    font-size: 0.6rem;
+    line-height: 1;
+    border-radius: 50%;
+    border: 1px solid currentColor;
+    color: #f5a623;
+    vertical-align: middle;
+  }
+
+  /* Audio pill value: tick/cross icon, same muted color whichever way —
+     no sound is a fact, not an error. */
+  .audio-val {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--color-text-secondary, currentColor);
   }
 
   .stars {
