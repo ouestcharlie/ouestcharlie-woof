@@ -32,12 +32,12 @@ Make no other call unless a step below asks for it. Always end with
 ## Zero results
 
 If `totalCount` is 0, retry once with a looser search. For example, widen the
-date range, move a tag word into `full_text_filter`, or drop one condition. If you
-haven't seen the tag facets yet, call `get_summary` first to check how the
-library spells its tags. Say what you changed. Don't open an empty gallery. If there
-are still no matches, say so. If the whole library returns nothing even with
-no filter, it is probably not indexed: offer `index_library`, but don't start
-it.
+date range, move a tag word into `full_text_filter` (`{"query": "<word>"}`),
+or drop one condition. If you haven't seen the tag facets yet, call
+`get_summary` first to check how the library spells its tags. Say what you
+changed. Don't open an empty gallery. If there are still no matches, say so.
+If the whole library returns nothing even with no filter, it is probably not
+indexed: offer `index_library`, but don't start it.
 
 ## Follow-ups
 
