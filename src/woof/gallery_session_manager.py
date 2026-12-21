@@ -16,6 +16,7 @@ from woof.config import LibraryConfig
 
 _log = logging.getLogger(__name__)
 _MAX_SESSIONS = 100
+_RECENT_PAGES_MAX = 3  # current page + one neighbor on each side
 
 
 class PageOutOfRange(Exception):
@@ -33,6 +34,25 @@ class SessionHandler:
     totalCount: int
     page: int = 0
     matches: list[Any] = field(default_factory=list)  # Matches of the current server page
+    # Matches of the last _RECENT_PAGES_MAX fetched server pages, keyed by page number.
+    # Lets the gallery prefetch a neighbor server page (for the Preview thumbnail strip)
+    # while media of the current and recently-left pages stays servable.
+    recentPages: dict[int, list[Any]] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.recentPages[self.page] = self.matches
+
+    def _remember_page(self, page: int, matches: list[Any]) -> None:
+        """Record *matches* as page *page*'s content, evicting the page farthest from it."""
+        self.recentPages[page] = matches
+        while len(self.recentPages) > _RECENT_PAGES_MAX:
+            farthest = max(self.recentPages, key=lambda p: abs(p - page))
+            del self.recentPages[farthest]
+
+    @property
+    def recent_matches(self) -> list[Any]:
+        """Union of matches from the last :data:`_RECENT_PAGES_MAX` fetched server pages."""
+        return [m for page in sorted(self.recentPages) for m in self.recentPages[page]]
 
     @property
     def sort(self) -> dict[str, Any]:
@@ -94,6 +114,7 @@ class SessionHandler:
         stamped = [{**m, "library": self.library.name} for m in result.get("matches", [])]
         self.matches = stamped
         self.page = page
+        self._remember_page(page, stamped)
         return True
 
 

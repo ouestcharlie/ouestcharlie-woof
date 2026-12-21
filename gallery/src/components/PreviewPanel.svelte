@@ -17,6 +17,7 @@
     groupTagPaths,
   } from '../lib/format.js';
   import { itemOffset } from '../lib/pagination.js';
+  import NavStrip from './NavStrip.svelte';
   import {
     fitBox,
     displayedAspectRatio,
@@ -45,6 +46,11 @@
    *   pageMap?: Array<{pageSize: number, pageCount: number, totalCount: number}> | null,
    *   onFetchServerPage?: ((page: number) => Promise<boolean | void>) | null,
    *   error?: string | null,
+   *   pageCache?: { itemAt: (pageMap: any, i: number) => any | null } | null,
+   *   pageCacheVersion?: number,
+   *   thumbnailTile?: ((match: any) => {url: string, col: number, row: number, cols: number} | null) | null,
+   *   onSelectAbsolute?: ((absIndex: number) => void) | null,
+   *   onThumbsPerSide?: (count: number) => void,
    * }}
    */
   let {
@@ -63,7 +69,22 @@
     pageMap = null,
     onFetchServerPage = null,
     error = null,
+    pageCache = null,
+    pageCacheVersion = 0,
+    thumbnailTile = null,
+    onSelectAbsolute = null,
+    onThumbsPerSide = () => {},
   } = $props();
+
+  let pagerEl = $state(null);
+  // The strip needs its own per-side thumbnail count from both sides (they
+  // may briefly disagree mid-resize); App's prefetch uses the larger one so
+  // it never under-fetches.
+  let prevCount = $state(0);
+  let nextCount = $state(0);
+  $effect(() => {
+    onThumbsPerSide(Math.max(prevCount, nextCount));
+  });
 
   let match = $derived(matches[selectedIndex]);
   let isVideo = $derived(match?.mediaType === 'video');
@@ -624,6 +645,7 @@
   {/snippet}
 
   <Pager
+    bind:this={pagerEl}
     label={m.pager_item_position({ n: position, total: grandTotal })}
     previousLabel={m.pager_previous_photo()}
     nextLabel={m.pager_next_photo()}
@@ -632,7 +654,40 @@
     onPrevious={prev}
     onNext={next}
     {error}
-  />
+  >
+    {#snippet before()}
+      {#if pageCache && thumbnailTile && onSelectAbsolute && match}
+        <NavStrip
+          direction="prev"
+          absIndex={position - 1}
+          {grandTotal}
+          {pageMap}
+          {pageCache}
+          {pageCacheVersion}
+          {thumbnailTile}
+          onSelect={onSelectAbsolute}
+          onCount={(n) => (prevCount = n)}
+          focusFallback={() => pagerEl?.focusPrevious()}
+        />
+      {/if}
+    {/snippet}
+    {#snippet after()}
+      {#if pageCache && thumbnailTile && onSelectAbsolute && match}
+        <NavStrip
+          direction="next"
+          absIndex={position - 1}
+          {grandTotal}
+          {pageMap}
+          {pageCache}
+          {pageCacheVersion}
+          {thumbnailTile}
+          onSelect={onSelectAbsolute}
+          onCount={(n) => (nextCount = n)}
+          focusFallback={() => pagerEl?.focusNext()}
+        />
+      {/if}
+    {/snippet}
+  </Pager>
 </div>
 
 <style>

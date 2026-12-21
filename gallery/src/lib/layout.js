@@ -201,6 +201,22 @@ export function fitBox(stageWidth, stageHeight, ratio) {
   return { width, height: width / r };
 }
 
+// Preview's navigation strip: square thumbnails flanking the footer pager,
+// the height of its 44px buttons (10px above/below in the 64px footer), 2px
+// gap — same proportions as the grid tiles (GAP).
+export const STRIP_THUMB = 44;
+export const STRIP_GAP = 2;
+
+/**
+ * Number of strip thumbnails that fit one side, from that side's measured
+ * width (may be 0 in the narrow view). `floor((sideWidth + GAP) / (THUMB + GAP))`.
+ * @param {number} sideWidth
+ * @returns {number}
+ */
+export function thumbsPerSide(sideWidth) {
+  return Math.max(0, Math.floor((sideWidth + STRIP_GAP) / (STRIP_THUMB + STRIP_GAP)));
+}
+
 /**
  * Height to report to the host for the gallery in the chat card: safe-area
  * top inset, toolbar, stage, footer, safe-area bottom inset. Rounded.

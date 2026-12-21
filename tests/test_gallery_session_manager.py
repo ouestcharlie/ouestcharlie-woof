@@ -724,3 +724,84 @@ async def test_reverse_returns_none_for_unreversible_session() -> None:
 async def test_reverse_returns_none_for_unknown_session() -> None:
     mgr = GallerySessionManager()
     assert await mgr.reverse("no-such-token") is None
+
+
+# ---------------------------------------------------------------------------
+# recent-pages window (SessionHandler.recent_matches) — thumbnail-strip media scope
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_recent_matches_starts_with_the_session_s_initial_page() -> None:
+    mgr = GallerySessionManager()
+    token = mgr.create(_lib(), None, {}, _DEFAULT_PAGE_SIZE, matches=[_match("h0")])
+    session = mgr.sessions[token]
+    assert [m["contentHash"] for m in session.recent_matches] == ["h0"]
+
+
+@pytest.mark.asyncio
+async def test_recent_matches_includes_current_and_previous_page() -> None:
+    mgr = GallerySessionManager()
+    agent = _mock_agent(matches=[_match("h1")])
+    token = mgr.create(
+        _lib(), agent, {}, _DEFAULT_PAGE_SIZE, 3 * _DEFAULT_PAGE_SIZE, matches=[_match("h0")]
+    )
+    session = mgr.sessions[token]
+    await session.fetch_page(page=1)
+    hashes = {m["contentHash"] for m in session.recent_matches}
+    assert hashes == {"h0", "h1"}
+
+
+@pytest.mark.asyncio
+async def test_recent_matches_evicts_the_page_farthest_from_the_current_one() -> None:
+    # Fetch pages 0, 1, 2, 3 in order: the window holds at most 3 pages, so by
+    # the time page 3 is current, page 0 (farthest) has been evicted but pages
+    # 1 and 2 (its neighbors) are still servable.
+    mgr = GallerySessionManager()
+    agent = MagicMock()
+    agent.call_tool = AsyncMock(
+        side_effect=[
+            {"matches": [_match("h1")]},
+            {"matches": [_match("h2")]},
+            {"matches": [_match("h3")]},
+        ]
+    )
+    token = mgr.create(
+        _lib(), agent, {}, _DEFAULT_PAGE_SIZE, 4 * _DEFAULT_PAGE_SIZE, matches=[_match("h0")]
+    )
+    session = mgr.sessions[token]
+    await session.fetch_page(page=1)
+    await session.fetch_page(page=2)
+    await session.fetch_page(page=3)
+    hashes = {m["contentHash"] for m in session.recent_matches}
+    assert hashes == {"h1", "h2", "h3"}
+    assert "h0" not in hashes
+
+
+@pytest.mark.asyncio
+async def test_reverse_derived_session_starts_with_its_own_empty_window() -> None:
+    # The derived (reversed) session must not inherit the original's recent
+    # pages: only its own freshly-fetched page 0 is servable through it.
+    mgr = GallerySessionManager()
+    agent = MagicMock()
+    agent.call_tool = AsyncMock(
+        side_effect=[
+            {"matches": [_match("orig1")]},  # original.fetch_page(1)
+            {"matches": [_match("rev0")]},  # mgr.reverse(token) → new session's page 0
+        ]
+    )
+    token = mgr.create(
+        _lib(),
+        agent,
+        {"sort_by": "dateTaken", "sort_order": "desc"},
+        _DEFAULT_PAGE_SIZE,
+        2 * _DEFAULT_PAGE_SIZE,
+        matches=[_match("orig0")],
+    )
+    original = mgr.sessions[token]
+    await original.fetch_page(page=1)  # original now spans pages 0 and 1
+
+    _, new_session = await mgr.reverse(token)
+    hashes = {m["contentHash"] for m in new_session.recent_matches}
+    assert hashes == {"rev0"}
+    assert "orig0" not in hashes

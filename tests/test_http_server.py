@@ -681,3 +681,85 @@ def test_reverse_new_session_media_served_under_new_id_only() -> None:
     with pytest.raises(urllib.error.HTTPError) as exc_info:
         urllib.request.urlopen(url)
     assert exc_info.value.code == 403
+
+
+# ---------------------------------------------------------------------------
+# media scope over the recent-pages window (thumbnail-strip prefetch)
+# ---------------------------------------------------------------------------
+
+
+def _match_for_page(page: int) -> dict:
+    return {
+        "library": "lib",
+        "partition": "2024/01",
+        "avifHash": f"grid{page}",
+        "contentHash": f"hash{page}",
+        "tileIndex": 0,
+    }
+
+
+def test_media_of_a_still_recent_page_stays_servable_after_advancing() -> None:
+    """After fetching page N+1, media of page N (now a neighbor) is still served."""
+    mgr = GallerySessionManager()
+    agent = MagicMock()
+    agent.call_tool = AsyncMock(return_value={"matches": [_match_for_page(1)]})
+    tok = mgr.create(
+        LibraryConfig(name="lib", type="filesystem", path="/tmp"),
+        agent,
+        {},
+        500,
+        1000,
+        matches=[_match_for_page(0)],
+    )
+    session = mgr.sessions[tok]
+    asyncio.run(session.fetch_page(page=1))
+
+    server_url = start_http_server(session_manager=mgr)
+    # Page 1 (current) is servable.
+    url = f"{server_url}/gallery/{tok}/media/thumbnail/lib/2024/01/grid1"
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(url)
+    assert exc_info.value.code == 503  # scope check passed, no Wally configured
+    # Page 0 (just-left neighbor) is still servable.
+    url = f"{server_url}/gallery/{tok}/media/thumbnail/lib/2024/01/grid0"
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(url)
+    assert exc_info.value.code == 503
+
+
+def test_media_of_an_evicted_page_is_refused() -> None:
+    """A page more than 2 pages behind the current one is evicted and 403s."""
+    mgr = GallerySessionManager()
+    agent = MagicMock()
+    agent.call_tool = AsyncMock(
+        side_effect=[
+            {"matches": [_match_for_page(1)]},
+            {"matches": [_match_for_page(2)]},
+            {"matches": [_match_for_page(3)]},
+        ]
+    )
+    tok = mgr.create(
+        LibraryConfig(name="lib", type="filesystem", path="/tmp"),
+        agent,
+        {},
+        500,
+        2000,
+        matches=[_match_for_page(0)],
+    )
+    session = mgr.sessions[tok]
+    asyncio.run(session.fetch_page(page=1))
+    asyncio.run(session.fetch_page(page=2))
+    asyncio.run(session.fetch_page(page=3))  # page 0 is now farthest → evicted
+
+    server_url = start_http_server(session_manager=mgr)
+    # Page 0 (evicted) is refused.
+    url = f"{server_url}/gallery/{tok}/media/thumbnail/lib/2024/01/grid0"
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(url)
+    assert exc_info.value.code == 403
+    # Pages 1, 2, 3 (the recent window) are still servable.
+    for page in (1, 2, 3):
+        url = f"{server_url}/gallery/{tok}/media/thumbnail/lib/2024/01/grid{page}"
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            urllib.request.urlopen(url)
+        assert exc_info.value.code == 503

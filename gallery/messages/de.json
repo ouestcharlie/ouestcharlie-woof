@@ -71,5 +71,6 @@
   "grid_alt_photo": "Foto, {date}",
   "grid_alt_video": "Video, {date}",
   "preview_resize_details": "Details in der Größe ändern",
-  "preview_information": "Informationen"
+  "preview_information": "Informationen",
+  "nav_photo_navigation": "Fotonavigation"
 }

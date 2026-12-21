@@ -82,6 +82,35 @@ export function itemOffset(pageMap, serverPage) {
 }
 
 /**
+ * Total number of server pages across every entry in the map.
+ *
+ * @param {Array<{pageSize: number, pageCount: number, totalCount: number}>} pageMap
+ * @returns {number}
+ */
+export function totalServerPages(pageMap) {
+  return pageMap.reduce((sum, { pageCount }) => sum + pageCount, 0);
+}
+
+/**
+ * The server page and in-page index containing absolute item index `absIndex`.
+ * Used by the thumbnail-strip page cache to find which server page a
+ * neighbor item lives on. Built on `itemOffset`; linear in the number of
+ * server pages, which stays small in practice.
+ *
+ * @param {Array<{pageSize: number, pageCount: number, totalCount: number}>} pageMap
+ * @param {number} absIndex - zero-based absolute item index
+ * @returns {{serverPage: number, indexInPage: number}}
+ */
+export function pageOf(pageMap, absIndex) {
+  const totalPages = totalServerPages(pageMap);
+  let serverPage = 0;
+  while (serverPage < totalPages - 1 && itemOffset(pageMap, serverPage + 1) <= absIndex) {
+    serverPage += 1;
+  }
+  return { serverPage, indexInPage: absIndex - itemOffset(pageMap, serverPage) };
+}
+
+/**
  * One-based, inclusive range of the items shown on a display page, for a
  * "first–last of total" label.
  *

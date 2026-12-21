@@ -71,5 +71,6 @@
   "indexing_failed_title": "Indexing failed",
   "error_unknown": "Unknown error",
   "grid_alt_photo": "Photo, {date}",
-  "grid_alt_video": "Video, {date}"
+  "grid_alt_video": "Video, {date}",
+  "nav_photo_navigation": "Photo navigation"
 }

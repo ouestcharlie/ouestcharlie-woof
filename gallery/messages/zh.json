@@ -71,5 +71,6 @@
   "grid_alt_photo": "照片，{date}",
   "grid_alt_video": "视频，{date}",
   "preview_resize_details": "调整详细信息大小",
-  "preview_information": "信息"
+  "preview_information": "信息",
+  "nav_photo_navigation": "照片导航"
 }
