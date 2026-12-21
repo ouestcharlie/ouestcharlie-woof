@@ -14,8 +14,15 @@ export const MAX_CACHED_PAGES = 3;
  * Bounded cache of server pages' matches, keyed by 0-indexed server page.
  */
 export class PageCache {
-  constructor() {
-    this.pages = new Map();
+  /**
+   * @param {new () => Map<number, any[]>} MapImpl - the Map implementation
+   *   backing the cache. Defaults to the plain `Map`; callers that need the
+   *   cache's contents to be observed reactively (e.g. ResultBrowser, a
+   *   Svelte 5 rune-based class) pass `SvelteMap` from `svelte/reactivity`
+   *   instead.
+   */
+  constructor(MapImpl = Map) {
+    this.pages = new MapImpl();
   }
 
   /**
