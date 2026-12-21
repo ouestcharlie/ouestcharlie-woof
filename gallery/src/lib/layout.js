@@ -161,23 +161,54 @@ export const DETAILS_MAX_WIDTH = 560;
 // Width of the drag/resize separator between the photo area and the panel.
 export const DETAILS_SEPARATOR_WIDTH = 6;
 
+// A collapsed docked panel is remembered/reported as width 0 (see
+// clampDetailsWidth and photoAreaWidth) — never a width between 0 and
+// DETAILS_MIN_WIDTH, so the panel only ever shows fully open or fully
+// collapsed, like the macOS Finder sidebar.
+export const DETAILS_COLLAPSED_WIDTH = 0;
+
+// Dragging the splitter past DETAILS_MIN_WIDTH holds the panel there until
+// the pointer has moved this much further past it, then it collapses to 0.
+export const DETAILS_COLLAPSE_THRESHOLD = DETAILS_MIN_WIDTH / 2;
+
 /**
  * Clamp a details panel width to [DETAILS_MIN_WIDTH, min(DETAILS_MAX_WIDTH,
- * viewWidth / 2)], so the panel never takes more than half the view.
+ * viewWidth / 2)], so the panel never takes more than half the view. 0
+ * (collapsed) is left as 0 — it is never turned back into DETAILS_MIN_WIDTH
+ * by clamping.
  * @param {number} width
  * @param {number} viewWidth
  * @returns {number}
  */
 export function clampDetailsWidth(width, viewWidth) {
+  if (width <= 0) return DETAILS_COLLAPSED_WIDTH;
   const max = Math.min(DETAILS_MAX_WIDTH, viewWidth / 2);
   return Math.max(DETAILS_MIN_WIDTH, Math.min(width, max));
 }
 
 /**
+ * Width that a dragged/keyboard-stepped panel settles to for a given
+ * "requested" width, implementing the drag-to-collapse snap: between
+ * DETAILS_MIN_WIDTH and DETAILS_COLLAPSE_THRESHOLD it holds at
+ * DETAILS_MIN_WIDTH, below that it collapses to 0; a requested width at or
+ * above DETAILS_MIN_WIDTH otherwise clamps normally.
+ * @param {number} width - requested width, before clamping
+ * @param {number} viewWidth
+ * @returns {number}
+ */
+export function snapDetailsWidth(width, viewWidth) {
+  if (width < DETAILS_COLLAPSE_THRESHOLD) return DETAILS_COLLAPSED_WIDTH;
+  if (width < DETAILS_MIN_WIDTH) return DETAILS_MIN_WIDTH;
+  return clampDetailsWidth(width, viewWidth);
+}
+
+/**
  * Width left for the photo area: the whole stage when narrow (overlay mode,
- * no docked panel), stage width minus the panel and separator when docked.
- * Computed, never measured, so the photo narrows/widens as the panel is
- * resized without an extra layout pass.
+ * no docked panel), stage width minus the panel and separator when docked. A
+ * collapsed panel (width 0) counts as width 0 — the photo area gets the
+ * whole stage minus just the separator. Computed, never measured, so the
+ * photo narrows/widens as the panel is resized or collapsed without an extra
+ * layout pass.
  * @param {number} stageWidth
  * @param {boolean} narrow
  * @param {number} panelWidth

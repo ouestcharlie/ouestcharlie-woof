@@ -10,6 +10,7 @@ import {
   formatFocalActual,
   formatDuration,
   codecLabel,
+  codecShortLabel,
   codecUnplayable,
   formatGps,
   truncate,
@@ -123,6 +124,21 @@ describe('codecLabel', () => {
   });
   it('returns null when absent', () => {
     expect(codecLabel(null)).toBeNull();
+  });
+});
+
+describe('codecShortLabel', () => {
+  it('shortens H.264 aliases to H.264', () => {
+    for (const c of ['h264', 'avc', 'avc1']) expect(codecShortLabel(c)).toBe('H.264');
+  });
+  it('shortens HEVC aliases to HEVC (no "H.265 / " prefix)', () => {
+    for (const c of ['hevc', 'h265', 'hvc1', 'hev1']) expect(codecShortLabel(c)).toBe('HEVC');
+  });
+  it('passes unknown codecs through unchanged', () => {
+    expect(codecShortLabel('vp9')).toBe('vp9');
+  });
+  it('returns null when absent', () => {
+    expect(codecShortLabel(null)).toBeNull();
   });
 });
 
