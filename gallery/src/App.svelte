@@ -6,9 +6,6 @@
   import {
     initServerOrigins,
     initSessionId,
-    fetchResults,
-    fetchResultsPage,
-    reverseSession,
     thumbnailUrl,
     previewUrl,
     videoUrl,
@@ -27,39 +24,17 @@
     inlineStageHeight,
     displayedAspectRatio,
   } from './lib/layout.js';
-  import { PageCache } from './lib/pageCache.js';
-  import { pageOf, totalServerPages } from './lib/pagination.js';
+  import { ResultBrowser } from './lib/resultBrowser.svelte.js';
+  import { itemOffset } from './lib/pagination.js';
 
-  let sessionId = $state(null);
-  let matches = $state([]);
+  // Owns the result, its server pages, the page cache and the selection —
+  // see lib/resultBrowser.svelte.js. App keeps only what is about the app
+  // itself: layout and heights, safe area, host height reporting, full
+  // screen, views, indexing mode, MCP wiring.
+  const browser = new ResultBrowser();
+
   let querySummary = $state('');
-  let serverPage = $state(0);
-  let pageMap = $state(null);
-  let sort = $state({ by: null, order: null, reversible: false });
-  // Session ids for both sort orders of the current gallery card, keyed by
-  // order ("asc" | "desc") — lets a second press of the reverse button return
-  // to the original session instead of creating a third one. Reset whenever a
-  // new search result (not a reversal) loads.
-  let reverseSessionIds = $state({});
-  let reversing = $state(false);
-  // Last load error, shown in the footer in place of the pager until the next
-  // successful load.
-  let error = $state(null);
 
-  let loading = $state(true);
-  let serverPageLoading = $state(false);
-  let selectedIndex = $state(null);
-
-  // Cache of recently-fetched server pages, for the Preview thumbnail strip
-  // (which shows neighbor items that may live on an adjacent server page).
-  // Belongs to the current session id alone: cleared on every new search
-  // result and on every 81b sort reversal (a derived session id), so a
-  // stale cache never serves — or even just displays stale thumbnails for —
-  // items of a different session.
-  const pageCache = new PageCache();
-  // Bumped on every pageCache mutation so effects/derived values that read
-  // from it (a plain class instance, outside Svelte's reactivity) re-run.
-  let pageCacheVersion = $state(0);
   // Thumbnails per side the strip currently renders (the larger of the two
   // sides' measured widths) — the prefetch window radius *k*.
   let thumbsPerSide = $state(0);
@@ -89,7 +64,7 @@
   // reversing via the toolbar button keeps the field, only flips the order),
   // so the card height is stable while paging within one result and only
   // differs between a headings-on and a headings-off result.
-  let bandHeight = $derived(sort.by === 'dateTaken' ? BAND_HEIGHT : 0);
+  let bandHeight = $derived(browser.sort.by === 'dateTaken' ? BAND_HEIGHT : 0);
 
   // Full screen: tiles are sized from the height left for the grid. Laid out
   // by the container's size, not the display mode alone: in full screen the
@@ -111,8 +86,8 @@
   // under the pointer while stepping through items of mixed shapes.
   let tallestRatio = $state(0);
   $effect(() => {
-    if (view !== 'preview' || selectedIndex === null) return;
-    const ratio = displayedAspectRatio(matches[selectedIndex]);
+    if (view !== 'preview' || browser.selected === null) return;
+    const ratio = displayedAspectRatio(browser.current);
     if (!ratio) return;
     const r = 1 / ratio;
     if (r > untrack(() => tallestRatio)) tallestRatio = r;
@@ -150,185 +125,44 @@
     notifyHostHeight(mcpApp, inlineHeight);
   });
 
-  // @param resetView - false for a reverse-sort in-place order change, which
-  // must not snap back to Grid or reset the stage growth.
-  function applySession(session, sid, page, resetView = true) {
-    if (sid !== undefined) sessionId = sid;
-    matches = session.matches ?? [];
-    pageMap = session.pageMap;
-    sort = session.sort ?? { by: null, order: null, reversible: false };
-    serverPage = page;
-    error = null;
-    loading = false;
-    if (resetView) {
+  // Load a gallery session and snap the view back to Grid (never on a
+  // reverse-sort in-place order change, which keeps the view and the stage
+  // growth — see onReverseSort). Shared by the direct-URL path and the MCP
+  // tool-result path, which map a load failure to their own message.
+  async function loadGallery(sid, mapError) {
+    if (await browser.load(sid, mapError)) {
       view = 'grid';
       tallestRatio = 0;
-    }
-    selectedIndex = matches.length > 0 ? 0 : null;
-    // New session (new search, or a sort reversal's derived session id):
-    // start the thumbnail-strip cache empty rather than carrying over pages
-    // that belong to a different session (and, server-side, a different
-    // recent-pages window — see gallery_session_manager.SessionHandler).
-    pageCache.clear();
-    pageCache.set(page, matches);
-    pageCacheVersion += 1;
-  }
-
-  // Load a gallery session by its session id and apply it, mapping failures to the
-  // footer. Shared by the direct-URL path and the MCP tool-result path.
-  // On failure the grid stays in its loading (skeleton) state — pageMap is
-  // still null, so rendering the populated grid would crash — while the error
-  // shows in the footer.
-  async function loadGallery(sid, onError) {
-    try {
-      const data = await fetchResults(sid);
-      reverseSessionIds = data.sort?.order ? { [data.sort.order]: sid } : {};
-      applySession(data, sid, 0);
-    } catch (err) {
-      if (!matches.length) error = onError(err);
     }
   }
 
   /** Current sort order's label ("Newest first", "Highest first", …). */
   function sortOrderLabel() {
-    const kind = sortFieldKind(sort.by);
-    const desc = sort.order === 'desc';
+    const kind = sortFieldKind(browser.sort.by);
+    const desc = browser.sort.order === 'desc';
     if (kind === 'date') return desc ? m.sort_newest_first() : m.sort_oldest_first();
     if (kind === 'numeric') return desc ? m.sort_highest_first() : m.sort_lowest_first();
     if (kind === 'text') return desc ? m.sort_z_to_a() : m.sort_a_to_z();
     return desc ? m.sort_descending() : m.sort_ascending();
   }
 
-  // Reverse the current sort order in place, as a new session (derived from
-  // the current one): reversing the session itself would also flip any other
-  // gallery card backed by the same session and would replace the matches its
-  // thumbnails depend on. Pressing twice returns to the original session: the
-  // target order's session id is reused if still alive, falling back to a
-  // fresh reverseSession() call otherwise (including on a stale id's 404).
-  // Offered in Grid only, which then shows the first page of the new order.
-  async function onReverseSort() {
-    if (!sort.reversible || reversing) return;
-    reversing = true;
-    const targetOrder = sort.order === 'desc' ? 'asc' : 'desc';
-
-    try {
-      let targetId = reverseSessionIds[targetOrder];
-      let data = null;
-      if (targetId) {
-        try {
-          data = await fetchResults(targetId);
-        } catch {
-          targetId = null; // stale (e.g. evicted) — fall back below
-        }
-      }
-      if (!targetId) {
-        const result = await reverseSession(sessionId);
-        targetId = result.session_id;
-        data = result;
-      }
-      reverseSessionIds = { ...reverseSessionIds, [targetOrder]: targetId };
-      initSessionId(targetId);
-      applySession(data, targetId, 0, false);
-    } catch (err) {
-      error = m.status_error({ message: err.message });
-    } finally {
-      reversing = false;
-    }
+  // Adapters between the module's absolute-index selection and the views'
+  // page-local-index props (MediaGrid, PreviewPanel): translate a page-local
+  // index on the server page the module currently has loaded (browser.matches,
+  // browser.serverPage) into the absolute index `select` expects.
+  function selectLocal(localIndex) {
+    browser.select(itemOffset(browser.pageMap, browser.serverPage) + localIndex);
   }
 
-  // Fetch another server page from the server, always. Resolves to true on
-  // success, false on failure (the error then shows in the footer and the
-  // selection stays put). Views go through loadServerPage, which tries the
-  // cache first.
-  async function fetchServerPage(page) {
-    if (!sessionId) return false;
-    serverPageLoading = true;
-    try {
-      const data = await fetchResultsPage(sessionId, page);
-      matches = data.matches ?? [];
-      serverPage = page;
-      pageCache.set(page, matches);
-      pageCacheVersion += 1;
-      // Keep the selection inside the new page until the caller picks an item.
-      if (selectedIndex !== null) {
-        selectedIndex = matches.length ? Math.min(selectedIndex, matches.length - 1) : null;
-      }
-      error = null;
-      return true;
-    } catch (err) {
-      error = m.status_error_loading_page({ message: err.message });
-      return false;
-    } finally {
-      serverPageLoading = false;
-    }
-  }
-
-  // Switch to another server page, for both views (Grid paging, Preview
-  // stepping, strip clicks): from the cache when it holds the page (the
-  // strip's prefetch, or a page just left), else from the server. A cache hit
-  // is safe for media: the server keeps the same 3-page window, with the same
-  // eviction rule, updated at the same moments (fetches only), so a cached
-  // page's thumbnails and previews are still served.
-  async function loadServerPage(page) {
-    if (!sessionId) return false;
-    const cached = pageCache.get(page);
-    if (cached) {
-      matches = cached;
-      serverPage = page;
-      if (selectedIndex !== null) {
-        selectedIndex = matches.length ? Math.min(selectedIndex, matches.length - 1) : null;
-      }
-      error = null;
-      return true;
-    }
-    return fetchServerPage(page);
-  }
-
-  // Select an item by its absolute index across the whole result — the
-  // thumbnail strip's click handler. May land on a different server page
-  // than the current one; that page is already cached (prefetched) in the
-  // common case, so this only falls back to a network fetch otherwise.
-  async function selectAbsolute(absIndex) {
-    if (!pageMap) return;
-    const { serverPage: targetPage, indexInPage } = pageOf(pageMap, absIndex);
-    if (targetPage === serverPage) {
-      selectedIndex = indexInPage;
-      return;
-    }
-    if (await loadServerPage(targetPage)) {
-      selectedIndex = indexInPage;
-    }
-  }
-
-  // Prefetch a neighbor server page into the cache without disturbing the
-  // current page or selection — a failed prefetch just leaves that
-  // neighbor's thumbnails as loading skeletons; stepping there normally
-  // (loadServerPage) retries it.
-  async function prefetchPage(page) {
-    if (!sessionId || pageCache.has(page)) return;
-    try {
-      const data = await fetchResultsPage(sessionId, page);
-      pageCache.set(page, data.matches ?? []);
-      pageCacheVersion += 1;
-    } catch {
-      // Best-effort — see above.
-    }
-  }
+  // The thumbnail strip already works in absolute indexes.
+  const pageCacheForViews = { itemAt: (_pageMap, absIndex) => browser.itemAt(absIndex) };
 
   // When the selection is within `thumbsPerSide` items of either end of its
   // server page, prefetch the neighbor page so the strip can show items
   // across the boundary. Never touches the current page or selection.
   $effect(() => {
-    if (view !== 'preview' || selectedIndex === null || !pageMap) return;
-    const k = thumbsPerSide;
-    if (k <= 0) return;
-    const total = totalServerPages(pageMap);
-    if (selectedIndex < k && serverPage > 0) {
-      prefetchPage(serverPage - 1);
-    }
-    if (selectedIndex >= matches.length - k && serverPage + 1 < total) {
-      prefetchPage(serverPage + 1);
-    }
+    if (view !== 'preview') return;
+    browser.prefetchAround(thumbsPerSide);
   });
 
   onDestroy(() => window.removeEventListener('keydown', onKeydown));
@@ -354,7 +188,6 @@
       indexingSessionId = indexingPath[1];
       mode = 'indexing';
       modeKnown = true;
-      loading = false;
     } else if (galleryPath) {
       initSessionId(galleryPath[1]);
       modeKnown = true;
@@ -376,7 +209,6 @@
         indexingSessionId = sessionId;
         mode = 'indexing';
         modeKnown = true;
-        loading = false;
       },
       onGallery: ({ querySummary: qs, sessionId: sid }) => {
         mode = 'gallery';
@@ -434,14 +266,14 @@
       <h1>{querySummary || 'OuEstCharlie'}</h1>
       <!-- Grid only: the order is a property of the list; Preview shows one
            item, where reversing makes no sense. -->
-      {#if sort.reversible && view === 'grid'}
+      {#if browser.sort.reversible && view === 'grid'}
         <button
           class="reverse-sort"
           aria-label={m.toolbar_reverse_sort({ label: sortOrderLabel() })}
           title={m.toolbar_reverse_sort({ label: sortOrderLabel() })}
-          aria-busy={reversing}
-          disabled={reversing}
-          onclick={onReverseSort}
+          aria-busy={browser.reversing}
+          disabled={browser.reversing}
+          onclick={() => browser.reverse()}
         >
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
             <path d="M4 3v9M4 3L1.5 5.5M4 3l2.5 2.5" stroke-linecap="round" stroke-linejoin="round" />
@@ -471,7 +303,7 @@
           aria-label={m.toolbar_preview()}
           title={m.toolbar_preview()}
           aria-pressed={view === 'preview'}
-          disabled={selectedIndex === null}
+          disabled={browser.selected === null}
           onclick={() => { view = 'preview'; }}
         >
           <span class="segment">
@@ -486,44 +318,43 @@
 
     <div class="view" class:hidden={view !== 'grid'}>
       <MediaGrid
-        {matches}
-        loading={loading || serverPageLoading || reversing}
-        {selectedIndex}
+        matches={browser.matches}
+        loading={browser.loading || browser.pageLoading || browser.reversing}
+        selectedIndex={browser.indexInPage}
         {thumbnailTile}
-        serverPage={serverPage}
-        {pageMap}
+        serverPage={browser.serverPage}
+        pageMap={browser.pageMap}
         width={gridWidth}
         {stageHeight}
-        {error}
-        sortBy={sort.by}
-        onFetchServerPage={loadServerPage}
-        onSelect={(i) => { selectedIndex = i; view = 'preview'; }}
-        onPageSelect={(i) => { selectedIndex = i; }}
+        error={browser.error}
+        sortBy={browser.sort.by}
+        onFetchServerPage={(page) => browser.viewPage(page)}
+        onSelect={(i) => { selectLocal(i); view = 'preview'; }}
+        onPageSelect={selectLocal}
       />
     </div>
 
-    {#if selectedIndex !== null}
+    {#if browser.selected !== null}
       <div class="view" class:hidden={view !== 'preview'}>
         <PreviewPanel
-          {matches}
-          {selectedIndex}
+          matches={browser.matches}
+          selectedIndex={browser.indexInPage}
           active={view === 'preview'}
           stageWidth={gridWidth}
           {stageHeight}
           {narrow}
-          {sessionId}
+          sessionId={browser.sessionId}
           onShownRatio={(ratio) => { if (1 / ratio > tallestRatio) tallestRatio = 1 / ratio; }}
-          {serverPage}
-          {pageMap}
-          {error}
-          onFetchServerPage={loadServerPage}
-          onNavigate={(i) => (selectedIndex = i)}
+          serverPage={browser.serverPage}
+          pageMap={browser.pageMap}
+          error={browser.error}
+          onFetchServerPage={(page) => browser.viewPage(page)}
+          onNavigate={selectLocal}
           {previewUrl}
           {videoUrl}
-          {pageCache}
-          {pageCacheVersion}
+          pageCache={pageCacheForViews}
           {thumbnailTile}
-          onSelectAbsolute={selectAbsolute}
+          onSelectAbsolute={(absIndex) => browser.select(absIndex)}
           onThumbsPerSide={(n) => (thumbsPerSide = n)}
         />
       </div>
