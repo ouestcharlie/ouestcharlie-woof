@@ -52,7 +52,7 @@ describe('MediaGrid — column count', () => {
     expect(tiles(container)).toHaveLength(cols * 3);
   });
 
-  it('adds rows in the chat card once Preview has grown the stage', () => {
+  it('adds rows in a taller stage (full screen)', () => {
     // 720 px → 6 columns of 118.3 px; 3 rows by default, 4 in a 490 px stage.
     const grown = render(
       MediaGrid,

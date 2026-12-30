@@ -69,17 +69,15 @@
   }
 
   // Tiles are sized from the width, in the chat card and in full screen; the
-  // rows fill the stage height (App: grid rows grown by Preview in the chat
-  // card, what the screen leaves in full screen).
+  // rows fill the stage height (App: always 3 rows in the chat card, what the
+  // screen leaves in full screen).
   let columns = $derived(chatColumns(width));
   let rows = $derived(gridRows(width, stageHeight, bandHeight));
   let displayPageSize = $derived(columns * rows);
   // Explicit px height of the rows area, so a partial last page keeps the
   // same height and the footer does not move. It is at least the stage
   // height: in full screen the spare pixels (less than a row) stay below the
-  // rows, and when Preview has grown the chat card for a portrait item the
-  // footer stays where it is in Preview. Each row's footprint includes the
-  // heading band when headings are on.
+  // rows. Each row's footprint includes the heading band when headings are on.
   let rowsHeight = $derived(
     width > 0
       ? Math.max(
@@ -240,6 +238,8 @@
      stay below the rows. No vertical centering. */
   .rows {
     flex: 1 0 auto;
+    /* Same surface as Preview's photo area. */
+    background: var(--color-background-secondary);
   }
 
   .grid {
@@ -284,7 +284,7 @@
     overflow: hidden;
     cursor: pointer;
     border-radius: var(--border-radius-xs, 4px);
-    background: var(--color-background-secondary);
+    background: var(--color-background-primary);
     color: inherit;
     font: inherit;
   }
@@ -311,9 +311,9 @@
   .skeleton {
     background: linear-gradient(
       90deg,
-      var(--color-background-secondary) 25%,
-      var(--color-background-primary) 50%,
-      var(--color-background-secondary) 75%
+      var(--color-background-primary) 25%,
+      var(--color-background-tertiary) 50%,
+      var(--color-background-primary) 75%
     );
     background-size: 320px 100%;
     animation: shimmer 1.4s infinite;

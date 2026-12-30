@@ -43,7 +43,6 @@
    *   stageHeight?: number,
    *   narrow?: boolean,
    *   sessionId?: string | null,
-   *   onShownRatio?: (ratio: number) => void,
    *   serverPage?: number,
    *   pageMap?: Array<{pageSize: number, pageCount: number, totalCount: number}> | null,
    *   onFetchServerPage?: ((page: number) => Promise<boolean | void>) | null,
@@ -66,7 +65,6 @@
     stageHeight = 0,
     narrow = false,
     sessionId = null,
-    onShownRatio = () => {},
     serverPage = 0,
     pageMap = null,
     onFetchServerPage = null,
@@ -273,12 +271,10 @@
     showSpinner = false;
     shownUrl = jpegUrl;
     shownRatio = decodedRatio(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight);
-    if (shownRatio) onShownRatio(shownRatio);
   }
 
   function onVideoMetadata(e) {
     videoRatio = decodedRatio(e.currentTarget.videoWidth, e.currentTarget.videoHeight);
-    if (videoRatio) onShownRatio(videoRatio);
   }
 
   // The stage (viewer) has an explicit px size from App, whatever the item:

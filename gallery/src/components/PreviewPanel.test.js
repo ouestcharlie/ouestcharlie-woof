@@ -155,9 +155,8 @@ describe('PreviewPanel — box from the decoded picture', () => {
 
   it('uses the metadata before the image loads, then the decoded size', async () => {
     // Stale metadata: 4000 × 3000 (4:3) for a picture that is 16:9.
-    const onShownRatio = vi.fn();
     const { container, getByAltText } = render(PreviewPanel, {
-      props: { ...makeProps([MATCH]), ...stage, onShownRatio },
+      props: { ...makeProps([MATCH]), ...stage },
     });
     const box = container.querySelector('.preview-container');
     expect(parseFloat(box.style.width)).toBeCloseTo(400 * (4 / 3), 6);
@@ -166,7 +165,6 @@ describe('PreviewPanel — box from the decoded picture', () => {
     await loadAs(getByAltText('IMG_001.jpg'), 1600, 900);
     expect(parseFloat(box.style.width)).toBeCloseTo(600, 6);
     expect(parseFloat(box.style.height)).toBeCloseTo(600 / (16 / 9), 6);
-    expect(onShownRatio).toHaveBeenCalledWith(16 / 9);
   });
 
   it('keeps the shown picture\'s box while the next one loads', async () => {

@@ -7,10 +7,8 @@ import {
   tileSize,
   inlineGridHeight,
   inlineGalleryHeight,
-  inlineStageHeight,
   fitBox,
   displayedAspectRatio,
-  MAX_STAGE_GROWTH,
   TOOLBAR_HEIGHT,
   FOOTER_HEIGHT,
   BAND_HEIGHT,
@@ -108,6 +106,8 @@ describe('inline height', () => {
       .toBe(Math.round(TOOLBAR_HEIGHT + grid + FOOTER_HEIGHT));
     expect(inlineGalleryHeight(720, { top: 10, bottom: 24 }))
       .toBe(Math.round(10 + TOOLBAR_HEIGHT + grid + FOOTER_HEIGHT + 24));
+    expect(inlineGalleryHeight(720, { top: 0, bottom: 0 }, BAND_HEIGHT))
+      .toBe(Math.round(TOOLBAR_HEIGHT + grid + ROWS * BAND_HEIGHT + FOOTER_HEIGHT));
   });
 
   it('is unchanged when bandHeight is 0 (headings off)', () => {
@@ -133,41 +133,13 @@ describe('inline height', () => {
   });
 });
 
-describe('inline stage height', () => {
-  const rows = inlineGridHeight(720);
-
-  it('is the grid rows height before any Preview', () => {
-    expect(inlineStageHeight(720)).toBe(rows);
-    expect(inlineStageHeight(720, 0)).toBe(rows);
-  });
-
-  it('stays at the rows height for items wider than the stage', () => {
-    // A 3:2 landscape at 400 px (3 columns) wants 267 px, below the 400 px
-    // rows: the stage does not shrink for it.
-    expect(inlineStageHeight(400, 2 / 3)).toBe(inlineGridHeight(400));
-  });
-
-  it('grows to fit a portrait item', () => {
-    // 4:5 portrait at 400 px wants 500 px, more than the 400 px rows.
-    expect(inlineStageHeight(400, 5 / 4)).toBeCloseTo(500, 5);
-  });
-
-  it('is capped at MAX_STAGE_GROWTH times the rows height', () => {
-    expect(inlineStageHeight(720, 3)).toBe(MAX_STAGE_GROWTH * rows);
-  });
-
-  it('is added to toolbar, footer and insets in the reported height', () => {
-    expect(inlineGalleryHeight(400, { top: 0, bottom: 0 }, 5 / 4))
-      .toBe(Math.round(TOOLBAR_HEIGHT + 500 + FOOTER_HEIGHT));
-  });
-
-  it('starts at the band-included rows height when headings are on', () => {
-    expect(inlineStageHeight(720, 0, BAND_HEIGHT)).toBe(inlineGridHeight(720, BAND_HEIGHT));
-    expect(inlineStageHeight(720, 0, BAND_HEIGHT)).toBeGreaterThan(inlineStageHeight(720));
-  });
-
-  it('is unchanged when bandHeight is 0 (headings off)', () => {
-    expect(inlineStageHeight(720, 2, 0)).toBe(inlineStageHeight(720, 2));
+describe('chat card rows', () => {
+  it('fits exactly ROWS rows at every width, with and without headings', () => {
+    for (let width = 320; width <= 2000; width++) {
+      for (const band of [0, BAND_HEIGHT]) {
+        expect(gridRows(width, inlineGridHeight(width, band), band)).toBe(ROWS);
+      }
+    }
   });
 });
 
