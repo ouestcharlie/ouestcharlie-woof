@@ -1,5 +1,5 @@
 <script>
-  import { onMount, onDestroy, untrack } from 'svelte';
+  import { onMount, onDestroy } from 'svelte';
   import MediaGrid from './components/MediaGrid.svelte';
   import PreviewPanel from './components/PreviewPanel.svelte';
   import IndexingProgress from './components/IndexingProgress.svelte';
@@ -21,8 +21,7 @@
     BAND_HEIGHT,
     NARROW_BREAKPOINT,
     inlineGalleryHeight,
-    inlineStageHeight,
-    displayedAspectRatio,
+    inlineGridHeight,
   } from './lib/layout.js';
   import { ResultBrowser } from './lib/resultBrowser.svelte.js';
   import { itemOffset } from './lib/pagination.js';
@@ -75,38 +74,21 @@
       : null,
   );
 
-  // body { height: 100%; overflow: hidden } prevents the SDK's autoResize (ResizeObserver on body)
-  // from ever firing. Manually notify the host of the inline height.
-  //
-  // Tallest item shown in Preview so far, as height / width (0: none yet),
-  // from the item's metadata on selection and from the decoded picture once
-  // loaded (PreviewPanel onShownRatio; metadata can be stale).
-  // It only rises, and resets with each new search result: the stage grows to
-  // fit a portrait item and never shrinks back, so the footer pager stays
-  // under the pointer while stepping through items of mixed shapes.
-  let tallestRatio = $state(0);
-  $effect(() => {
-    if (view !== 'preview' || browser.selected === null) return;
-    const ratio = displayedAspectRatio(browser.current);
-    if (!ratio) return;
-    const r = 1 / ratio;
-    if (r > untrack(() => tallestRatio)) tallestRatio = r;
-  });
-
   // Stage: the area between toolbar and footer, the same in Grid and Preview.
-  // Full screen: what the fixed viewport leaves. Chat card: the grid rows,
-  // grown for the tallest item shown in Preview.
+  // Full screen: what the fixed viewport leaves. Chat card: always the 3 grid
+  // rows, whatever the items shown, so neither paging nor stepping through
+  // items of mixed shapes resizes the card.
   let stageHeight = $derived(
-    isFullscreen ? fullscreenGridHeight : inlineStageHeight(gridWidth, tallestRatio, bandHeight),
+    isFullscreen ? fullscreenGridHeight : inlineGridHeight(gridWidth, bandHeight),
   );
 
   // body { height: 100%; overflow: hidden } prevents the SDK's autoResize (ResizeObserver on body)
   // from ever firing. Manually notify the host of the inline height.
   //
-  // The inline height depends on the width and on the tallest item shown
-  // (toolbar + stage + footer + vertical insets), never on the iframe height:
+  // The inline height (toolbar + stage + footer + vertical insets) depends on
+  // the width and on day headings being on, never on the iframe height:
   // the host sets the width, so there is no feedback loop.
-  let inlineHeight = $derived(inlineGalleryHeight(gridWidth, safeArea, tallestRatio, bandHeight));
+  let inlineHeight = $derived(inlineGalleryHeight(gridWidth, safeArea, bandHeight));
 
   let reportedHeight = null;
   $effect(() => {
@@ -126,13 +108,12 @@
   });
 
   // Load a gallery session and snap the view back to Grid (never on a
-  // reverse-sort in-place order change, which keeps the view and the stage
-  // growth — see onReverseSort). Shared by the direct-URL path and the MCP
-  // tool-result path, which map a load failure to their own message.
+  // reverse-sort in-place order change, which keeps the view). Shared by the
+  // direct-URL path and the MCP tool-result path, which map a load failure to
+  // their own message.
   async function loadGallery(sid, mapError) {
     if (await browser.load(sid, mapError)) {
       view = 'grid';
-      tallestRatio = 0;
     }
   }
 
@@ -344,7 +325,6 @@
           {stageHeight}
           {narrow}
           sessionId={browser.sessionId}
-          onShownRatio={(ratio) => { if (1 / ratio > tallestRatio) tallestRatio = 1 / ratio; }}
           serverPage={browser.serverPage}
           pageMap={browser.pageMap}
           error={browser.error}

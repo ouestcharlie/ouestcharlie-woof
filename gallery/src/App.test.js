@@ -341,47 +341,41 @@ describe('App — inline height and safe area', () => {
     );
   });
 
-  it('grows the height for a portrait in Preview and never shrinks it back', async () => {
-    const landscape = { width: 3000, height: 1000 };
-    const portrait = { width: 1000, height: 1250 };
-    const matches = [
-      { ...makeMatch(0), ...landscape },
-      { ...makeMatch(1), ...portrait },
-      { ...makeMatch(2), ...landscape },
-    ];
+  it('keeps the height and 3 rows whatever the shape of the items shown', async () => {
+    // Portraits, both from the metadata and from the decoded image. Paging in
+    // Grid selects the page's first item, which the mounted but hidden
+    // Preview loads too.
+    const portrait = { library: 'lib', width: 1000, height: 1800 };
+    const matches = makeMatches(60).map((x) => ({ ...x, ...portrait }));
     const session = makeSession({ matches });
     global.fetch = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(session) });
-    const none = { top: 0, bottom: 0 };
-    const grown = inlineGalleryHeight(JSDOM_WIDTH, none, 1250 / 1000);
-    expect(grown).toBeGreaterThan(inlineGalleryHeight(JSDOM_WIDTH, none));
+    const height = inlineGalleryHeight(JSDOM_WIDTH, { top: 0, bottom: 0 });
+    const loadPortrait = async (img) => {
+      Object.defineProperty(img, 'naturalWidth', { value: 1000 });
+      Object.defineProperty(img, 'naturalHeight', { value: 1800 });
+      await fireEvent.load(img);
+    };
 
-    const { getByLabelText, container } = render(App);
-    await waitFor(() => expect(getByLabelText('Preview')).toBeEnabled());
-    // The panorama first item fits the grid height: no growth.
+    const { getByLabelText, getByText, getByAltText, container } = render(App);
+    await waitFor(() => expect(getByLabelText('Next page')).toBeEnabled());
+    await fireEvent.click(getByLabelText('Next page'));
+    await waitFor(() => expect(getByText('16–30 of 60')).toBeTruthy());
+    await loadPortrait(getByAltText('IMG_015.jpg'));
+    expect(getByText('16–30 of 60')).toBeTruthy();
+
+    // Preview on that portrait, step to the next one, back to Grid.
     await fireEvent.click(getByLabelText('Preview'));
-    await waitFor(() =>
-      expect(lastMcp().sendSizeChanged).toHaveBeenLastCalledWith({
-        height: inlineGalleryHeight(JSDOM_WIDTH, none),
-      }),
-    );
-
     await fireEvent.keyDown(window, { key: 'ArrowRight' });
-    await waitFor(() =>
-      expect(lastMcp().sendSizeChanged).toHaveBeenLastCalledWith({ height: grown }),
-    );
-    const calls = lastMcp().sendSizeChanged.mock.calls.length;
-
-    // Back to a panorama, then to the grid: the height stays.
-    await fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await waitFor(() => expect(getByText('17 of 60')).toBeTruthy());
+    await loadPortrait(getByAltText('IMG_016.jpg'));
+    const stage = height - 64 - 64;
+    expect(Math.abs(parseFloat(container.querySelector('.stage').style.height) - stage))
+      .toBeLessThanOrEqual(1);
     await fireEvent.click(getByLabelText('Grid'));
-    expect(lastMcp().sendSizeChanged.mock.calls.length).toBe(calls);
+    expect(getByText('16–30 of 60')).toBeTruthy();
 
-    // Preview stage and grid rows share the grown stage height.
-    const stage = grown - 64 - 64;
-    const viewer = container.querySelector('.stage');
-    const rows = container.querySelector('.rows');
-    expect(Math.abs(parseFloat(viewer.style.height) - stage)).toBeLessThanOrEqual(1);
-    expect(Math.abs(parseFloat(rows.style.minHeight) - stage)).toBeLessThanOrEqual(1);
+    // One report in all: the height never changed.
+    expect(lastMcp().sendSizeChanged.mock.calls).toEqual([[{ height }]]);
   });
 
   it('notifies the host only when the height changes', async () => {
