@@ -4,6 +4,7 @@ This document captures the reasoning behind design decisions in [woof_LLD.md](wo
 
 ## Woof Implementation Approach
 
+
 ### Decision: Claude Desktop + MCP Apps (selected for V1)
 
 **Context**: Woof needs a multi-platform UI capable of displaying photo grids, spawning child processes (MCP stdio transport), and running as a long-lived controller process.
