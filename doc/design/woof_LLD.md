@@ -152,11 +152,13 @@ The gallery is a Svelte application (compiled to vanilla JS, bundled with Vite) 
 
 The gallery routes are served by the daemon (§2), on the same loopback port as `/mcp`. Photo data never passes through the MCP channel.
 
-**URL scheme.** Every session-scoped route carries its session id as the second path segment: `/gallery/{session_id}/…` (HTML, results, result pages, media) and `/indexing/{session_id}/…` (HTML, status, cancel, report). The session id is both the credential (§2.3) and the key of the data served. Media routes continue with `{kind}/{library}/{partition}/{file}`, where `{partition}` may contain slashes (e.g. `2024/2024-07`).
+**URL scheme.** Every session-scoped route carries its session id as the second path segment: `/gallery/{session_id}/…` (HTML, results, result pages, media) and `/indexing/{session_id}/…` (HTML, status, cancel, notified, report). The session id is both the credential (§2.3) and the key of the data served. Media routes continue with `{kind}/{library}/{partition}/{file}`, where `{partition}` may contain slashes (e.g. `2024/2024-07`).
 
 **Runtime model.** There is one ASGI app and one uvicorn server. `asgi_server.build_http_asgi_app` mounts the FastMCP app at `/mcp` and the gallery app at `/`, under one Starlette app that carries FastMCP's lifespan (so the MCP server's startup and shutdown still run), then wraps it in the middleware of §2.3. The FastMCP app is built with `http_app(path="/")`, not `path="/mcp"`: the `/mcp` mount strips that prefix, so an inner route at `/mcp` would never match. uvicorn serves a socket bound before the app starts, so the server's URLs are known when the MCP server is built and can go into tool results.
 
 MCP tool calls and HTTP requests share one event loop on one OS thread. **Any synchronous work in a request handler or tool that runs longer than ~1 ms must be offloaded via `loop.run_in_executor`**: blocking the loop stalls HTTP responses and MCP messages together. Calls to Wally are async and awaited directly.
+
+**End-of-run notification.** Before telling the host that a run has ended, the indexing view posts to `POST /indexing/{session_id}/notified`. The first request for a completed or failed run gets 200 and moves the session to `notified` (§4.2); any other gets 409, and the view then makes no host call. The host is thus told at most once per run, however many times it recreates the view ([rationale](woof_LLD_rationale.md#decision-woof-decides-who-announces-the-end-of-an-indexing-run)).
 
 **Indexing view reports.** The indexing view's `updateModelContext` / `sendMessage` calls run inside the host, which may reject them or silently drop them. A failure never breaks the view, but the view posts it to `POST /indexing/{session_id}/report` and the daemon logs it at WARNING. Only the call names `updateModelContext` / `sendMessage` and the outcomes `threw` / `isError` are accepted; the detail text is truncated to 200 characters and stripped of control characters, so a view cannot write arbitrary text into the log.
 
@@ -172,15 +174,15 @@ Two in-memory managers hold the state the HTTP routes serve. Neither is persiste
 
 **Media scope over recent pages (thumbnail strip).** Preview's navigation strip (§4.3) shows thumbnails of items adjacent to the selection, which can live on the server page next to the current one — the gallery client prefetches that neighbor into its own cache (below) before the user reaches it. For that neighbor's thumbnails and preview to load, `SessionHandler` keeps the matches of the **last 3 fetched server pages** (current and its two neighbors) in a small dict keyed by page number (`recentPages`), evicting whichever cached page is farthest (by page number) from the one just fetched whenever the window grows past 3; `matches` still holds just the current page, unchanged. `_media_in_session` (`http_server.py`) checks the union of that window (`SessionHandler.recent_matches`) rather than `matches` alone, so a request for a page just left (or about to be reached) still succeeds, while one more than 2 pages away 403s. For a chained session, the union is taken across each sub-session's own window, since each sub-session fetches and tracks its own pages independently. Because the window is a plain attribute of `SessionHandler`, a session derived by §4.1's reverse-order route starts with a fresh, empty window — never inheriting the original session's recently-fetched pages — so stepping through the reversed result cannot accidentally serve a file that only the original order had loaded. Memory stays bounded regardless of how far a session has been browsed: 3 pages × ≤ 500 matches each.
 
-**`IndexingSessionManager`** — written by Domain C's background-task callbacks (§5.3), read by the `/indexing/{session_id}/…` routes. Capacity 20 sessions (indexing runs are infrequent). Each session tracks one Whitebeard run: library, partition scope, progress, message, final summary or error, and a status:
+**`IndexingSessionManager`** — written by Domain C's background-task callbacks (§5.3), read by the `/indexing/{session_id}/…` routes. Capacity 100 sessions, so that a view displayed again days later still finds its run. Each session tracks one Whitebeard run: library, partition scope, progress, message, final summary or error, and a status:
 
 ```
-running ──► completed | failed
+running ──► completed | failed ── notified ──► notified
    │
    └─ cancel ──► cancelling ──► cancelled
 ```
 
-The session keeps the run's `asyncio.Task`, so a cancel request can cancel it; `cancelled` is set when the task's `CancelledError` is observed.
+The session keeps the run's `asyncio.Task`, so a cancel request can cancel it; `cancelled` is set when the task's `CancelledError` is observed. `notified` means that a view has claimed the end-of-run notification (§4.1). It keeps the summary and error, so the run's result is still known: it failed if `error` is not null (an empty string counts as an error).
 
 ### 4.3 Gallery frontend (Svelte app)
 
@@ -221,10 +223,12 @@ The gallery is built with Vite (Svelte compiled to vanilla JS). Practical how-to
 **Navigation strip.** In Preview, `Pager.svelte` (also used by `MediaGrid`, which passes neither) takes two optional snippets, `before` and `after`, rendered on either side of its Previous/label/Next controls — hidden together with the controls, and omitted entirely when an `error` replaces them. `PreviewPanel` fills both with `NavStrip.svelte`, one instance per side: each shows up to `thumbsPerSide(sideWidth)` (`lib/layout.js`, `floor((sideWidth + 2) / (44 + 2))`, from that side's own measured width) square 44 px thumbnails — `0` is valid (narrow view) — of the items adjacent to the selection on that side, ordered nearest-to-the-pager outward, using the same percentage sprite-placement technique as the grid tiles (valid because the thumbnails are square) and the cache's `itemAt`/`pageOf` to read across a server-page boundary; a side runs out before `thumbsPerSide` items at either end of the whole result. Because `Pager` sits as a sibling of the stage (photo area + separator + details panel), not nested inside the photo area, the footer — and the strip within it — spans the full Preview width and is unaffected by the details panel's width; `FOOTER_HEIGHT` (64 px) never changes between Grid and Preview or by display mode. Clicking a thumbnail selects its absolute index (`ResultBrowser.select`, using the cache when the target page is already loaded, else falling back to a normal fetch) — which may land on a different server page — and moves focus to whichever thumbnail now occupies the same slot (same distance from the pager) on that side, or to `Pager`'s own button on that side when the slot is now empty (`Pager` exposes `focusPrevious`/`focusNext` for this). Arrow-key stepping and Enter/Space activation on a focused thumbnail follow from `PreviewPanel`'s existing window-level keydown handling and native `<button>` behavior; Escape's existing order (overlay, then expanded caption title, then full screen) is untouched.
 
 **Indexing mode.** When the tool result has `type === 'indexing'`, the frontend renders `IndexingProgress` instead of the grid. It:
-1. Polls the indexing status route every second, updating the progress bar and message.
+1. Polls the indexing status route every 250 ms, updating the progress bar and message.
 2. Stops polling once `status` leaves `running`/`cancelling`.
-3. On `completed`: formats the summary from in-component state, calls `mcpApp.updateModelContext({content:[{type:'text', text: summaryMarkdown}]})` so the model has the result next turn, then `mcpApp.sendMessage` to trigger a new turn.
-4. On `failed`: displays the error and calls `updateModelContext` with an error message.
+3. On `completed` or `failed`: posts to the notified route (§4.1), and makes the host calls below only if it is granted. There is no retry if a host call then fails.
+   - `completed`: formats the summary from in-component state, calls `mcpApp.updateModelContext({content:[{type:'text', text: summaryMarkdown}]})` so the model has the result next turn, then `mcpApp.sendMessage` to trigger a new turn.
+   - `failed`: displays the error and makes the same two calls with an error message.
+4. On `notified` (the view is displayed again after the end): shows the summary or error card, and makes no post and no host call.
 5. Offers a Stop control that posts to the cancel route; the resulting `cancelling`/`cancelled` status is user-initiated and produces no model turn.
 
 When `mcpApp` is null (direct browser access), the MCP callbacks are skipped and the summary is shown inline only.

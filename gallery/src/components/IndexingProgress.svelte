@@ -1,6 +1,8 @@
 <script>
   import { onMount, onDestroy } from 'svelte';
-  import { fetchIndexingStatus, cancelIndexing, reportIndexingHostCall } from '../lib/api.svelte.js';
+  import {
+    fetchIndexingStatus, cancelIndexing, markIndexingNotified, reportIndexingHostCall,
+  } from '../lib/api.svelte.js';
   import { reportedHostCall } from '../lib/hostCall.js';
   import { notifyHostMeasured } from '../lib/hostSize.js';
   import * as m from '../paraglide/messages.js';
@@ -29,14 +31,20 @@
   let contextSent = $state(false);
   let stopping = $state(false);
 
-  // Localized label for the raw status value (falls back to the raw value).
+  // What the view displays. `notified` means the run ended and the host was already
+  // told; the run's result is then read from `error` (an empty string is an error).
+  let outcome = $derived(
+    status === 'notified' ? (error !== null ? 'failed' : 'completed') : status
+  );
+
+  // Localized label for the outcome (falls back to the raw value).
   let statusLabel = $derived({
     running: m.indexing_status_running(),
     cancelling: m.indexing_status_cancelling(),
     cancelled: m.indexing_status_cancelled(),
     completed: m.indexing_status_completed(),
     failed: m.indexing_status_failed(),
-  }[status] ?? status);
+  }[outcome] ?? outcome);
 
   let pollInterval = null;
   let rootEl = $state(null);
@@ -92,11 +100,24 @@
       return; // no MCP turn for user-initiated stop
     }
 
-    if (status === 'completed') {
+    // Read before awaiting: a poll still in flight may change `status` meanwhile.
+    const ended = outcome;
+
+    // The host may destroy and recreate this view at any time, so only the server
+    // knows whether the host was already told. Claim first, then tell the host:
+    // the other order could tell it twice.
+    try {
+      await markIndexingNotified(sessionId);
+    } catch (err) {
+      console.debug('Indexing end not sent to the host:', err);
+      return;
+    }
+
+    if (ended === 'completed') {
       // updateModelContext stores context for next turn but does not trigger the model.
       // sendMessage triggers a new turn so the assistant receives the summary immediately.
       await informHost(formatSummaryMarkdown(summary), 'Indexing complete.');
-    } else if (status === 'failed') {
+    } else if (ended === 'failed') {
       await informHost(`Indexing failed: ${error ?? 'unknown error'}`, 'Indexing failed.');
     }
   }
@@ -144,7 +165,7 @@
   // resizes to fit the new content (html/body are fixed-height so autoResize
   // via ResizeObserver never fires for content-driven changes).
   $effect(() => {
-    void status; // depend on status so this re-runs on every transition
+    void outcome; // depend on outcome so this re-runs on every transition
     notifyHostMeasured(mcpApp, rootEl);
   });
 </script>
@@ -153,7 +174,7 @@
   <header class="indexing-header">
     <h1>{m.indexing_title({ scope: scopeLabel })}</h1>
     <div class="header-right">
-      <span class="indexing-status" class:running={status === 'running'} class:cancelling={status === 'cancelling'} class:cancelled={status === 'cancelled'} class:completed={status === 'completed'} class:failed={status === 'failed'}>
+      <span class="indexing-status" class:running={status === 'running'} class:cancelling={status === 'cancelling'} class:cancelled={status === 'cancelled'} class:completed={outcome === 'completed'} class:failed={outcome === 'failed'}>
         {statusLabel}
       </span>
     </div>
@@ -172,7 +193,7 @@
     </div>
   {/if}
 
-  {#if status === 'completed'}
+  {#if outcome === 'completed'}
     <div class="summary-card">
       <div class="summary-title">{m.indexing_complete()}
         {#if summary.totalDurationMs !== undefined}
@@ -220,7 +241,7 @@
     </div>
   {/if}
 
-  {#if status === 'failed'}
+  {#if outcome === 'failed'}
     <div class="error-card">
       <div class="error-title">{m.indexing_failed_title()}</div>
       <p class="error-message">{error ?? m.error_unknown()}</p>
