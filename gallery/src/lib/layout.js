@@ -213,6 +213,100 @@ export function fitBox(stageWidth, stageHeight, ratio) {
   return { width, height: width / r };
 }
 
+// Preview zoom. A view is {scale, cx, cy}: `scale` is relative to Fit (1: the
+// whole photo in its fitBox), and (cx, cy) is the photo's point shown at the
+// center of the photo area, as a fraction of the photo's size measured from
+// its middle (0, 0: the middle; ±0.5: an edge). Fractions do not depend on the
+// box, so the same view clamped to a resized area keeps its center point.
+// Pointer positions are px from the center of the photo area.
+
+/** The whole photo, centered. */
+export const FIT_VIEW = Object.freeze({ scale: 1, cx: 0, cy: 0 });
+
+/** Scale factor of one zoom step (buttons and keys). */
+export const ZOOM_STEP = 1.5;
+
+/**
+ * Largest zoom: one image pixel per CSS pixel, and never below Fit.
+ * @param {number} naturalWidth - decoded width of the image on screen
+ * @param {number} boxWidth - its width at Fit (fitBox), in px
+ * @returns {number} 1 when either is unknown
+ */
+export function maxZoom(naturalWidth, boxWidth) {
+  if (!(naturalWidth > 0) || !(boxWidth > 0)) return 1;
+  return Math.max(1, naturalWidth / boxWidth);
+}
+
+const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
+
+/**
+ * View within the limits: scale in [1, max], and no gap between the photo and
+ * the area's edges. A side smaller than the area stays centered.
+ * @param {{scale: number, cx: number, cy: number}} view
+ * @param {{box: {width: number, height: number}, area: {width: number, height: number}, max: number}} limits
+ * @returns {{scale: number, cx: number, cy: number}}
+ */
+export function clampView(view, { box, area, max }) {
+  if (!(box.width > 0) || !(box.height > 0)) return FIT_VIEW;
+  const scale = clamp(view.scale, 1, max);
+  const reach = (boxSide, areaSide) => Math.max(0, 0.5 - areaSide / (2 * boxSide * scale));
+  const reachX = reach(box.width, area.width);
+  const reachY = reach(box.height, area.height);
+  return {
+    scale,
+    cx: clamp(view.cx, -reachX, reachX),
+    cy: clamp(view.cy, -reachY, reachY),
+  };
+}
+
+/**
+ * Zoom to `scale`, keeping the photo's point under `point` in place (as far as
+ * the limits allow).
+ * @param {{scale: number, cx: number, cy: number}} view
+ * @param {number} scale
+ * @param {{x: number, y: number}} point
+ * @param {Parameters<typeof clampView>[1]} limits
+ */
+export function zoomAround(view, scale, point, limits) {
+  const { box, max } = limits;
+  const next = clamp(scale, 1, max);
+  const shift = 1 / view.scale - 1 / next;
+  return clampView({
+    scale: next,
+    cx: view.cx + (point.x / box.width) * shift,
+    cy: view.cy + (point.y / box.height) * shift,
+  }, limits);
+}
+
+/**
+ * Move the photo by (dx, dy) px.
+ * @param {{scale: number, cx: number, cy: number}} view
+ * @param {number} dx
+ * @param {number} dy
+ * @param {Parameters<typeof clampView>[1]} limits
+ */
+export function panBy(view, dx, dy, limits) {
+  const { box } = limits;
+  return clampView({
+    scale: view.scale,
+    cx: view.cx - dx / (box.width * view.scale),
+    cy: view.cy - dy / (box.height * view.scale),
+  }, limits);
+}
+
+/**
+ * Offset of the photo's middle from the center of the area, in px.
+ * @param {{scale: number, cx: number, cy: number}} view
+ * @param {{width: number, height: number}} box
+ * @returns {{x: number, y: number}}
+ */
+export function viewOffset(view, box) {
+  return {
+    x: -view.cx * box.width * view.scale,
+    y: -view.cy * box.height * view.scale,
+  };
+}
+
 // Preview's navigation strip: square thumbnails flanking the footer pager,
 // the height of its 44px buttons (10px above/below in the 64px footer), 2px
 // gap — same proportions as the grid tiles (GAP).

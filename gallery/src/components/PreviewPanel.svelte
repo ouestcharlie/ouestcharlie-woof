@@ -28,6 +28,13 @@
     DETAILS_DEFAULT_WIDTH,
     DETAILS_MIN_WIDTH,
     DETAILS_MAX_WIDTH,
+    FIT_VIEW,
+    ZOOM_STEP,
+    maxZoom,
+    clampView,
+    zoomAround,
+    panBy,
+    viewOffset,
   } from '../lib/layout.js';
   import Pager from './Pager.svelte';
 
@@ -225,11 +232,16 @@
 
   // Capture phase on window: fires before App's own (bubble-phase) Escape
   // handler, so the first Escape only closes the overlay and never reaches
-  // the full-screen exit.
+  // the full-screen exit. Same for a zoomed photo, which goes back to Fit —
+  // after the expanded caption title, which handles its own Escape.
   function onWindowKeydownCapture(e) {
-    if (e.key === 'Escape' && overlayOpen) {
+    if (e.key !== 'Escape') return;
+    if (overlayOpen) {
       e.stopPropagation();
       closeOverlay();
+    } else if (active && zoomed && !(chipExpanded && e.target === chipEl)) {
+      e.stopPropagation();
+      zoomToFit();
     }
   }
 
@@ -241,6 +253,8 @@
   let shownUrl = $state(null);
   // Displayed width ÷ height of the image in shownUrl, from its decoded size.
   let shownRatio = $state(null);
+  // Decoded width of the image in shownUrl: the pixels available to zoom.
+  let shownNaturalWidth = $state(0);
   let previewLoaded = $state(false);
   // showSpinner is delayed so it only appears if loading takes more than ~300ms.
   let showSpinner = $state(false);
@@ -271,6 +285,7 @@
     showSpinner = false;
     shownUrl = jpegUrl;
     shownRatio = decodedRatio(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight);
+    shownNaturalWidth = e.currentTarget.naturalWidth;
   }
 
   function onVideoMetadata(e) {
@@ -294,6 +309,199 @@
   // Width comes from the computed photo area (narrows/widens with the docked
   // panel); height is the stage's explicit px height, unaffected by the panel.
   let box = $derived(fitBox(photoWidth, stageHeight, aspectRatio));
+
+  // --- Zoom and pan (photos only; the math is in lib/layout.js). ---
+  // `requestedView` is what the user asked for; `zoomView` is that view within
+  // the limits of the current photo and photo area. Resizing the area only
+  // changes the limits, so the center point is kept. Zoom waits for the photo
+  // to load: until then the previous one is still on screen.
+  let requestedView = $state.raw(FIT_VIEW);
+  let zoomLimits = $derived({
+    box,
+    area: { width: photoWidth, height: stageHeight },
+    max: isVideo || !previewLoaded ? 1 : maxZoom(shownNaturalWidth, box.width),
+  });
+  let zoomView = $derived(clampView(requestedView, zoomLimits));
+  // Tolerances: a limit reached through floating-point steps, or a zoom range
+  // too small to see, both count as "at the limit".
+  let zoomable = $derived(zoomLimits.max > 1.01);
+  let zoomed = $derived(zoomView.scale > 1.001);
+  let atMaxZoom = $derived(zoomView.scale > zoomLimits.max - 0.001);
+  let zoomTransform = $derived.by(() => {
+    if (!zoomed) return '';
+    const { x, y } = viewOffset(zoomView, box);
+    return `transform: translate(${x}px, ${y}px) scale(${zoomView.scale})`;
+  });
+  // Steps are animated; wheel, pinch and drag follow the hand directly.
+  let zoomAnimated = $state(false);
+  let photoViewEl = $state(null);
+
+  // Another photo, or leaving Preview: back to Fit. Derived to a string, so
+  // compared by value: the same photo in a refreshed `matches` keeps its zoom.
+  let zoomSubject = $derived(
+    [active, match?.library, match?.partition, match?.filename, match?.contentHash].join('\n'),
+  );
+  $effect(() => {
+    void zoomSubject;
+    requestedView = FIT_VIEW;
+    zoomAnimated = false;
+  });
+
+  const CENTER = { x: 0, y: 0 };
+
+  function zoomTo(scale, point = CENTER, animated = true) {
+    zoomAnimated = animated;
+    requestedView = zoomAround(zoomView, scale, point, zoomLimits);
+  }
+  function zoomIn() { zoomTo(zoomView.scale * ZOOM_STEP); }
+  function zoomOut() { zoomTo(zoomView.scale / ZOOM_STEP); }
+  function zoomToFit() { zoomTo(1); }
+  function toggleZoom(point) { zoomTo(zoomed ? 1 : zoomLimits.max, point); }
+
+  function pan(dx, dy, animated = false) {
+    zoomAnimated = animated;
+    requestedView = panBy(zoomView, dx, dy, zoomLimits);
+  }
+
+  /** Pointer position in px from the center of the photo area. */
+  function pointFromCenter(e) {
+    const rect = photoViewEl.getBoundingClientRect();
+    return {
+      x: e.clientX - rect.left - rect.width / 2,
+      y: e.clientY - rect.top - rect.height / 2,
+    };
+  }
+
+  // Wheel deltas come in px, lines or pages (WheelEvent.deltaMode).
+  const WHEEL_LINE = 16;
+  // A trackpad pinch sends many small deltas, a mouse wheel one of about 100
+  // per notch: capped, so that a notch stays a moderate step.
+  const WHEEL_ZOOM_MAX_DELTA = 25;
+  const WHEEL_ZOOM_RATE = 0.01;
+
+  // Browsers send a trackpad pinch as a wheel event with ctrlKey. A plain wheel
+  // at Fit is left alone: it scrolls the conversation around the chat card.
+  function onPhotoWheel(e) {
+    if (!zoomable) return;
+    const unit = e.deltaMode === 1 ? WHEEL_LINE : e.deltaMode === 2 ? stageHeight : 1;
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const delta = Math.max(
+        -WHEEL_ZOOM_MAX_DELTA, Math.min(WHEEL_ZOOM_MAX_DELTA, e.deltaY * unit),
+      );
+      zoomTo(zoomView.scale * Math.exp(-delta * WHEEL_ZOOM_RATE), pointFromCenter(e), false);
+    } else if (zoomed) {
+      e.preventDefault();
+      pan(-e.deltaX * unit, -e.deltaY * unit);
+    }
+  }
+
+  // Pointers down on the photo, by id: one drags, two pinch.
+  const pointers = new Map(); // eslint-disable-line svelte/prefer-svelte-reactivity -- not rendered
+  let dragging = $state(false);
+
+  // Double-tap: touch browsers do not all send dblclick.
+  const TAP_MAX_MS = 300;
+  const TAP_MAX_MOVE = 10;
+  const DOUBLE_TAP_MAX_DISTANCE = 30;
+  let tapStart = null; // {x, y, time} while a single finger may still be a tap
+  let lastTap = null;
+  let lastDoubleTapTime = -Infinity;
+
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const middle = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+
+  function onPhotoPointerDown(e) {
+    if (!zoomable || e.button !== 0) return;
+    const point = pointFromCenter(e);
+    pointers.set(e.pointerId, point);
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    dragging = true;
+    tapStart = e.pointerType === 'touch' && pointers.size === 1
+      ? { ...point, time: e.timeStamp }
+      : null;
+  }
+
+  function onPhotoPointerMove(e) {
+    const previous = pointers.get(e.pointerId);
+    if (!previous) return;
+    const point = pointFromCenter(e);
+    const [first, second] = pointers.keys();
+    if (pointers.size === 1) {
+      if (zoomed) pan(point.x - previous.x, point.y - previous.y);
+    } else if (e.pointerId === first || e.pointerId === second) {
+      const other = pointers.get(e.pointerId === first ? second : first);
+      const from = middle(previous, other);
+      const to = middle(point, other);
+      const spread = distance(previous, other);
+      if (spread > 0) {
+        zoomTo(zoomView.scale * (distance(point, other) / spread), from, false);
+        pan(to.x - from.x, to.y - from.y);
+      }
+    }
+    pointers.set(e.pointerId, point);
+  }
+
+  function onPhotoPointerEnd(e) {
+    if (!pointers.delete(e.pointerId)) return;
+    dragging = pointers.size > 0;
+    const start = tapStart;
+    tapStart = null;
+    if (e.type !== 'pointerup' || !start) return;
+    const point = pointFromCenter(e);
+    if (e.timeStamp - start.time > TAP_MAX_MS || distance(point, start) > TAP_MAX_MOVE) {
+      lastTap = null;
+      return;
+    }
+    if (
+      lastTap && e.timeStamp - lastTap.time <= TAP_MAX_MS
+      && distance(point, lastTap) <= DOUBLE_TAP_MAX_DISTANCE
+    ) {
+      lastTap = null;
+      lastDoubleTapTime = e.timeStamp;
+      toggleZoom(point);
+    } else {
+      lastTap = { ...point, time: e.timeStamp };
+    }
+  }
+
+  function onPhotoDblClick(e) {
+    // Already handled as a double-tap, in a browser that sends both.
+    if (!zoomable || e.timeStamp - lastDoubleTapTime < 500) return;
+    toggleZoom(pointFromCenter(e));
+  }
+
+  // At Fit one finger still scrolls the conversation (touch-action), but two
+  // must pinch the photo, not scroll. Not an ontouchmove attribute: Svelte
+  // registers those as passive, which cannot prevent the scroll.
+  function preventPinchScroll(node) {
+    const onTouchMove = (e) => {
+      if (zoomable && e.touches.length > 1 && e.cancelable) e.preventDefault();
+    };
+    node.addEventListener('touchmove', onTouchMove, { passive: false });
+    return { destroy: () => node.removeEventListener('touchmove', onTouchMove) };
+  }
+
+  const PAN_KEY_STEP = 64;
+  // Pan direction of the view: the photo moves the other way.
+  const PAN_KEYS = {
+    ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1],
+  };
+
+  /** Zoom and pan keys. True when the key was handled. */
+  function onZoomKeydown(e) {
+    // Ctrl/Cmd +, - and 0 stay the browser's (or the host's) own zoom.
+    if (!zoomable || overlayOpen || e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (e.key === '+' || e.key === '=') zoomIn(); // "=": the + key without Shift
+    else if (e.key === '-') zoomOut();
+    else if (e.key === '0') zoomToFit();
+    else if (e.shiftKey && zoomed && PAN_KEYS[e.key]) {
+      const [dx, dy] = PAN_KEYS[e.key];
+      pan(dx * PAN_KEY_STEP, dy * PAN_KEY_STEP, true);
+    } else return false;
+    e.preventDefault();
+    return true;
+  }
 
   // Stepping crosses server pages: past the last item of a loaded page, Next
   // fetches the following page; before its first item, Previous fetches the
@@ -351,6 +559,7 @@
   // with the arrows and calls preventDefault) does not also step the photo.
   function onKeydown(e) {
     if (!active || e.defaultPrevented) return;
+    if (onZoomKeydown(e)) return;
     if (e.key === 'ArrowLeft')  { e.preventDefault(); prev(); }
     if (e.key === 'ArrowRight') { e.preventDefault(); next(); }
   }
@@ -443,7 +652,30 @@
   <div class="stage" style="height: {stageHeight}px">
     {#if match}
       <div class="photo-area" style="width: {photoWidth}px; height: {stageHeight}px">
-        <div class="preview-container" style="width: {box.width}px; height: {box.height}px">
+        <!-- Zoom surface: the whole photo area, below the chip and buttons, so
+             that they keep their own clicks and scrolling. Every pointer
+             action has a keyboard or button equivalent. -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          bind:this={photoViewEl}
+          class="photo-view"
+          class:zoomable
+          class:zoomed
+          class:dragging
+          use:preventPinchScroll
+          onwheel={onPhotoWheel}
+          onpointerdown={onPhotoPointerDown}
+          onpointermove={onPhotoPointerMove}
+          onpointerup={onPhotoPointerEnd}
+          onpointercancel={onPhotoPointerEnd}
+          ondblclick={onPhotoDblClick}
+        >
+        <div
+          class="preview-container"
+          class:animated={zoomAnimated}
+          style="width: {box.width}px; height: {box.height}px; {zoomTransform}"
+          ontransitionend={(e) => { if (e.target === e.currentTarget) zoomAnimated = false; }}
+        >
           {#if isVideo}
             <!--
               Video: <video> with the cover-frame JPEG as poster so the panel shows
@@ -463,7 +695,7 @@
           {:else}
             <!-- Previous image stays visible underneath while the next one loads. -->
             {#if shownUrl}
-              <img src={shownUrl} class="preview-img" alt="" aria-hidden="true" />
+              <img src={shownUrl} class="preview-img" alt="" aria-hidden="true" draggable="false" />
             {/if}
 
             <!--
@@ -479,6 +711,7 @@
                 class:loaded={previewLoaded}
                 onload={onImageLoad}
                 alt={match.filename}
+                draggable="false"
               />
             {/if}
 
@@ -488,6 +721,7 @@
               </div>
             {/if}
           {/if}
+        </div>
         </div>
 
         <!-- Caption chip: top left corner of the photo area, with the same
@@ -507,6 +741,44 @@
           {:else}
             <div bind:this={chipEl} class="chip" class:narrow>{chipText}</div>
           {/if}
+        {/if}
+
+        {#if zoomable && !overlayOpen}
+          <div class="zoom-controls">
+            <button
+              type="button"
+              aria-label={m.preview_zoom_out()}
+              title={m.preview_zoom_out()}
+              disabled={!zoomed}
+              onclick={zoomOut}
+            >
+              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                <path d="M4 9h10" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              aria-label={m.preview_zoom_fit()}
+              title={m.preview_zoom_fit()}
+              disabled={!zoomed}
+              onclick={zoomToFit}
+            >
+              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 6.5V3h3.5M11.5 3H15v3.5M15 11.5V15h-3.5M6.5 15H3v-3.5" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              aria-label={m.preview_zoom_in()}
+              title={m.preview_zoom_in()}
+              disabled={atMaxZoom}
+              onclick={zoomIn}
+            >
+              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                <path d="M4 9h10M9 4v10" />
+              </svg>
+            </button>
+          </div>
         {/if}
 
         {#if narrow}
@@ -782,11 +1054,34 @@
   .photo-area {
     position: relative;
     flex: none;
+    overflow: hidden;
+    background: var(--color-background-secondary);
+  }
+
+  /* Fills the photo area, which clips the zoomed photo. */
+  .photo-view {
+    position: absolute;
+    inset: 0;
     display: flex;
     align-items: center;
     justify-content: center;
-    overflow: hidden;
-    background: var(--color-background-secondary);
+  }
+
+  /* At Fit one finger scrolls the conversation; the browser's own pinch and
+     double-tap zoom are off. */
+  .photo-view.zoomable {
+    touch-action: pan-x pan-y;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .photo-view.zoomed {
+    touch-action: none;
+    cursor: grab;
+  }
+
+  .photo-view.zoomed.dragging {
+    cursor: grabbing;
   }
 
   .preview-container {
@@ -796,7 +1091,18 @@
     flex-shrink: 0;
     background: var(--color-background-secondary);
     /* Width and height: inline style, the largest box of the item's aspect
-       ratio that fits the photo area (fitBox). */
+       ratio that fits the photo area (fitBox). Zoom only adds a transform,
+       so it never changes the layout. */
+  }
+
+  .photo-view.zoomed .preview-container {
+    border-radius: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .preview-container.animated {
+      transition: transform 0.15s ease-out;
+    }
   }
 
   .preview-img {
@@ -922,6 +1228,45 @@
     color: #fff;
     cursor: pointer;
     z-index: 3;
+  }
+
+  /* Zoom buttons — glass capsule, bottom right of the photo area. */
+  .zoom-controls {
+    position: absolute;
+    right: 0.5rem;
+    bottom: 0.5rem;
+    display: flex;
+    background: rgba(20, 20, 19, 0.62);
+    backdrop-filter: blur(20px) saturate(1.6);
+    -webkit-backdrop-filter: blur(20px) saturate(1.6);
+    border: 0.5px solid rgba(255, 255, 255, 0.25);
+    border-radius: 10px;
+    color: #fff;
+    z-index: 3;
+  }
+
+  .zoom-controls button {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: none;
+    border-radius: 10px;
+    color: inherit;
+    cursor: pointer;
+  }
+
+  .zoom-controls button:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: -4px;
+  }
+
+  .zoom-controls button:disabled {
+    color: rgba(255, 255, 255, 0.45);
+    cursor: default;
   }
 
   /* Full-stage overlay (narrow mode). */
