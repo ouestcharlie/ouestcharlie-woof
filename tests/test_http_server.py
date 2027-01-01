@@ -382,6 +382,40 @@ def test_cancel_endpoint_returns_409_when_not_running() -> None:
     assert exc_info.value.code == 409
 
 
+def test_notified_endpoint_grants_only_the_first_request() -> None:
+    imgr = IndexingSessionManager()
+    sid = imgr.start("lib", [])
+    imgr.complete(sid, {"totalPhotosProcessed": 3})
+    server_url = start_http_server(indexing_session_manager=imgr)
+    req = urllib.request.Request(f"{server_url}/indexing/{sid}/notified", method="POST", data=b"")
+    with urllib.request.urlopen(req) as resp:
+        assert resp.status == 200
+        assert json.load(resp) == {"status": "notified"}
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(req)
+    assert exc_info.value.code == 409
+    with urllib.request.urlopen(f"{server_url}/indexing/{sid}/status") as resp:
+        data = json.load(resp)
+    assert data["status"] == "notified"
+    assert data["summary"] == {"totalPhotosProcessed": 3}
+
+
+def test_notified_endpoint_returns_409_for_unknown_session() -> None:
+    server_url = start_http_server(indexing_session_manager=IndexingSessionManager())
+    req = urllib.request.Request(f"{server_url}/indexing/no-such/notified", method="POST", data=b"")
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(req)
+    assert exc_info.value.code == 409
+
+
+def test_notified_endpoint_returns_503_when_not_configured() -> None:
+    server_url = start_http_server()
+    req = urllib.request.Request(f"{server_url}/indexing/any-id/notified", method="POST", data=b"")
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(req)
+    assert exc_info.value.code == 503
+
+
 def test_cors_header_present_on_responses() -> None:
     """Responses to cross-origin requests must carry Access-Control-Allow-Origin: *.
 

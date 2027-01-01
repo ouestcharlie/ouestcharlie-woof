@@ -7,6 +7,7 @@ import {
   fetchResultsPage,
   fetchIndexingStatus,
   cancelIndexing,
+  markIndexingNotified,
   thumbnailUrl,
   previewUrl,
 } from './api.svelte.js';
@@ -74,6 +75,19 @@ describe('api.svelte.js — origin fallback', () => {
     expect(global.fetch).toHaveBeenCalledWith('http://localhost:1/indexing/sess/cancel', {
       method: 'POST',
     });
+  });
+
+  it('sends markIndexingNotified as a POST and throws when the server refuses', async () => {
+    initServerOrigins(['http://localhost:1']);
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({}) })
+      .mockResolvedValue({ ok: false, status: 409, statusText: 'Conflict' });
+
+    await markIndexingNotified('sess');
+    expect(global.fetch).toHaveBeenCalledWith('http://localhost:1/indexing/sess/notified', {
+      method: 'POST',
+    });
+    await expect(markIndexingNotified('sess')).rejects.toThrow('Conflict');
   });
 
   it('fetches indexing status from the resolved origin', async () => {

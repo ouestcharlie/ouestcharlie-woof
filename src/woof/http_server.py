@@ -20,6 +20,7 @@ path segment, which both authenticates and scopes the request:
   GET  /indexing/{session_id}/html                   — indexing progress HTML
   GET  /indexing/{session_id}/status                 — JSON indexing session state
   POST /indexing/{session_id}/cancel                 — request indexing cancellation
+  POST /indexing/{session_id}/notified               — claim the end-of-run notification (once)
   POST /indexing/{session_id}/report                 — indexing view reports a failed host call
   GET  /gallery-static/{path}                   — gallery JS/CSS assets from dist/
 
@@ -293,6 +294,16 @@ def build_gallery_app(
             return JSONResponse({"error": "not cancellable"}, status_code=409)
         return JSONResponse({"status": "cancelling"})
 
+    async def api_indexing_notified(request: Request) -> Response:
+        """Grant the end-of-run notification to the first request only, 409 afterwards."""
+        if indexing_session_manager is None:
+            return JSONResponse({"error": "not configured"}, status_code=503)
+        sid = request.path_params["session_id"]
+        ok = indexing_session_manager.notified(sid)
+        if not ok:
+            return JSONResponse({"error": "not notifiable"}, status_code=409)
+        return JSONResponse({"status": "notified"})
+
     async def api_indexing_report(request: Request) -> Response:
         """Log a host call that failed in the indexing view.
 
@@ -363,6 +374,7 @@ def build_gallery_app(
         Route("/gallery/{session_id}/media/{kind}/{library}/{rest:path}", proxy_media),
         Route("/indexing/{session_id}/html", indexing_html),
         Route("/indexing/{session_id}/cancel", api_indexing_cancel, methods=["POST"]),
+        Route("/indexing/{session_id}/notified", api_indexing_notified, methods=["POST"]),
         Route("/indexing/{session_id}/report", api_indexing_report, methods=["POST"]),
         Route("/indexing/{session_id}/status", api_indexing),
         Mount("/gallery-static", StaticFiles(directory=str(_GALLERY_DIST_DIR), check_dir=False)),

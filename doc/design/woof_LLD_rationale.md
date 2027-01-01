@@ -170,6 +170,32 @@ If the constraints above prove unacceptable, Woof reverts to a standalone deskto
 
 ---
 
+### Decision: Woof decides who announces the end of an indexing run
+
+**Context**: when an indexing run ends, the indexing view tells the host, which posts a message in the conversation and starts a new assistant turn. This must happen once per run. But the host can destroy the view's iframe and recreate it later with the same tool result, for example when a conversation is reopened. The new view finds a finished run and cannot tell "just ended" from "ended earlier".
+
+**Chosen approach**: the guard is in Woof, as a `notified` status of the indexing session. The view claims the notification from Woof first, and calls the host only if the claim is granted. Mechanics in [woof_LLD.md §4.1](woof_LLD.md#41-local-http-routes-the-app-backend).
+
+**Why**:
+
+1. **Woof outlives the view** and already holds the run's state. All views of a run share it, including two displayed at once.
+2. **A run that ends with no view displayed is still announced**, by the next view to open.
+3. **Claim before calling the host**: in the other order, two views, or an iframe destroyed in between, could announce the run twice.
+
+**Consequences accepted**:
+
+- If a host call fails after the claim, it is not retried: the failure is logged, and the user can tell the assistant that indexing is done. A retry could announce the run twice when the host posted the message and then returned an error.
+- `notified` hides whether the run succeeded, so the view reads that from `error`.
+- Sessions are in memory only: after a daemon restart, a view displayed again no longer finds its run.
+
+**Alternatives not chosen**:
+
+- **A separate flag next to the status**: same behavior, with one more field to keep consistent.
+- **Announce only if this view saw the run in progress**: no announcement for a run that ends before the first poll or while no view is displayed, and two for two views displayed at once.
+- **Remember it in the browser (`localStorage`)**: depends on each host's iframe sandbox, which may block storage or not keep it between iframes.
+
+---
+
 ## References
 
 ### MCP Apps and Claude Desktop
