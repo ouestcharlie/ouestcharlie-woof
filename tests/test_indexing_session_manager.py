@@ -1,5 +1,7 @@
 """Tests for IndexingSessionManager."""
 
+import pytest
+
 from woof.indexing_session_manager import IndexingSessionManager
 
 
@@ -158,3 +160,42 @@ def test_has_active_ignores_finished_sessions():
     mgr = IndexingSessionManager()
     mgr.fail(mgr.start("lib", []), "boom")
     assert mgr.has_active() is False
+
+
+def test_notified_accepted_once_from_completed_and_keeps_summary():
+    mgr = IndexingSessionManager()
+    sid = mgr.start("lib", [])
+    mgr.complete(sid, {"photosIndexed": 99})
+    assert mgr.notified(sid) is True
+    assert mgr.notified(sid) is False
+    s = mgr.get(sid)
+    assert s["status"] == "notified"
+    assert s["summary"] == {"photosIndexed": 99}
+    assert s["error"] is None
+    assert mgr.has_active() is False
+
+
+@pytest.mark.parametrize("error", ["boom", ""])
+def test_notified_accepted_once_from_failed_and_keeps_error(error):
+    mgr = IndexingSessionManager()
+    sid = mgr.start("lib", [])
+    mgr.fail(sid, error)
+    assert mgr.notified(sid) is True
+    assert mgr.notified(sid) is False
+    s = mgr.get(sid)
+    assert s["status"] == "notified"
+    assert s["error"] == error
+
+
+@pytest.mark.parametrize("status", ["running", "cancelling", "cancelled"])
+def test_notified_refused_when_run_has_no_result(status):
+    mgr = IndexingSessionManager()
+    sid = mgr.start("lib", [])
+    mgr.get(sid)["status"] = status
+    assert mgr.notified(sid) is False
+    assert mgr.get(sid)["status"] == status
+
+
+def test_notified_returns_false_for_unknown_session():
+    mgr = IndexingSessionManager()
+    assert mgr.notified("no-such") is False

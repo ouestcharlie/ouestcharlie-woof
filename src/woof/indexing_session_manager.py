@@ -10,7 +10,7 @@ from typing import Any
 
 _log = logging.getLogger(__name__)
 
-_DEFAULT_MAX_SESSIONS = 20
+_DEFAULT_MAX_SESSIONS = 100
 
 
 class IndexingSessionManager:
@@ -112,6 +112,26 @@ class IndexingSessionManager:
             _log.warning(f"Cannot set cancelled session '{session_id}' because it is not found")
             return False
         session["status"] = "cancelled"
+        return True
+
+    def notified(self, session_id: str) -> bool:
+        """Move a completed or failed session to "notified", at most once.
+
+        Returns True only for the call that makes the change, which gives its
+        caller the exclusive right to announce the end of the run. Returns False
+        in any other state (including already "notified") and for an unknown
+        session. The summary and error are kept: a "notified" run failed if its
+        error is not None (an empty string counts as an error).
+        """
+        session = self._sessions.get(session_id)
+        if session is None or session["status"] not in ("completed", "failed"):
+            _log.debug(
+                "Session '%s' not moved to notified: %s",
+                session_id,
+                "not found" if session is None else f"status is {session['status']}",
+            )
+            return False
+        session["status"] = "notified"
         return True
 
     def get(self, session_id: str) -> dict[str, Any] | None:

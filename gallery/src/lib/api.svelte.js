@@ -98,6 +98,16 @@ export async function cancelIndexing(sessionId) {
 }
 
 /**
+ * Claim the right to tell the host that an indexing run has ended. The server
+ * grants it once per run: throws when it was already claimed (or on a network
+ * error), in which case the host must not be told.
+ * @param {string} sessionId
+ */
+export async function markIndexingNotified(sessionId) {
+  await request(`/indexing/${sessionId}/notified`, { method: 'POST' });
+}
+
+/**
  * Record in the server log that a host call failed in the indexing view.
  * @param {string} sessionId
  * @param {string} call "updateModelContext" or "sendMessage"

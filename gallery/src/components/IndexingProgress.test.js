@@ -161,10 +161,8 @@ describe('IndexingProgress — failed state', () => {
 
 // ---------------------------------------------------------------------------
 
+// Real timers: the host calls and reports change no DOM, so waitFor must poll for them.
 describe('IndexingProgress — MCP callbacks on completion', () => {
-  beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
-
   it('calls updateModelContext and sendMessage when mcpReady and completed', async () => {
     const updateModelContext = vi.fn().mockResolvedValue(undefined);
     const sendMessage = vi.fn().mockResolvedValue(undefined);
@@ -185,8 +183,6 @@ describe('IndexingProgress — MCP callbacks on completion', () => {
   });
 
   it('reports a rejected sendMessage to the server instead of swallowing it', async () => {
-    // The report request changes no DOM, so waitFor must poll on real timers.
-    vi.useRealTimers();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const updateModelContext = vi.fn().mockResolvedValue(undefined);
     const sendMessage = vi.fn().mockRejectedValue(new Error('dropped'));
@@ -237,6 +233,131 @@ describe('IndexingProgress — MCP callbacks on completion', () => {
       role: 'user',
       content: [{ type: 'text', text: 'Indexing failed.' }],
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe('IndexingProgress — host told once per run', () => {
+  const NOTIFIED_URL = 'http://localhost/indexing/abc/notified';
+
+  // Status and notified routes over one shared session, like the server: the
+  // first POST moves the session to `notified`, later ones get a 409.
+  function mockServer(session) {
+    global.fetch = vi.fn((url) => {
+      if (url === NOTIFIED_URL) {
+        if (session.status !== 'completed' && session.status !== 'failed') {
+          return Promise.resolve({ ok: false, status: 409, statusText: 'Conflict' });
+        }
+        session.status = 'notified';
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ ...session }) });
+    });
+  }
+
+  function hostApp() {
+    return {
+      updateModelContext: vi.fn().mockResolvedValue(undefined),
+      sendMessage: vi.fn().mockResolvedValue(undefined),
+    };
+  }
+
+  const renderIn = (mcpApp) => render(IndexingProgress, { props: { ...baseProps, mcpApp, mcpReady: true } });
+  const notifiedPosts = () => global.fetch.mock.calls.filter(([url]) => url === NOTIFIED_URL);
+  // Lets pending promises, and any extra poll, run before asserting that nothing happened.
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+  it('claims the notification before calling the host', async () => {
+    const mcpApp = hostApp();
+    mockServer(completedSession({ totalPhotosProcessed: 1 }));
+    mcpApp.updateModelContext.mockImplementation(() => {
+      expect(notifiedPosts()).toHaveLength(1);
+      return Promise.resolve();
+    });
+    renderIn(mcpApp);
+    await waitFor(() => expect(mcpApp.sendMessage).toHaveBeenCalledOnce());
+    expect(mcpApp.updateModelContext).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['completed', () => completedSession({ totalPhotosProcessed: 42 }), 'Indexing complete'],
+    ['failed', () => failedSession('disk full'), 'disk full'],
+  ])('sends nothing more when a %s run is displayed again', async (label, session, cardText) => {
+    const mcpApp = hostApp();
+    mockServer(session());
+    const first = renderIn(mcpApp);
+    await waitFor(() => expect(mcpApp.sendMessage).toHaveBeenCalledOnce());
+    first.unmount();
+
+    const { getByText } = renderIn(mcpApp);
+    await waitFor(() => expect(getByText(label)).toBeTruthy());
+    expect(getByText(cardText)).toBeTruthy();
+    await settle();
+    expect(notifiedPosts()).toHaveLength(1);
+    expect(mcpApp.updateModelContext).toHaveBeenCalledOnce();
+    expect(mcpApp.sendMessage).toHaveBeenCalledOnce();
+  });
+
+  it('shows a notified run with an empty error message as failed', async () => {
+    mockServer({ ...failedSession(''), status: 'notified' });
+    const { getByText } = renderIn(hostApp());
+    await waitFor(() => expect(getByText('failed')).toBeTruthy());
+  });
+
+  it('stops polling when the first poll returns notified', async () => {
+    mockServer({ ...completedSession({ totalPhotosProcessed: 1 }), status: 'notified' });
+    const { getByText } = renderIn(hostApp());
+    await waitFor(() => expect(getByText('completed')).toBeTruthy());
+    const calls = global.fetch.mock.calls.length;
+    await settle();
+    expect(global.fetch.mock.calls.length).toBe(calls);
+  });
+
+  it.each([
+    ['is refused', () => Promise.resolve({ ok: false, status: 409, statusText: 'Conflict' })],
+    ['hits a network error', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ])('does not call the host when the claim %s', async (_label, respond) => {
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
+    const mcpApp = hostApp();
+    const session = completedSession({ totalPhotosProcessed: 1 });
+    global.fetch = vi.fn((url) => url === NOTIFIED_URL
+      ? respond()
+      : Promise.resolve({ ok: true, json: () => Promise.resolve(session) }));
+    renderIn(mcpApp);
+    await waitFor(() => expect(notifiedPosts()).toHaveLength(1));
+    await settle();
+    expect(notifiedPosts()).toHaveLength(1);
+    expect(mcpApp.updateModelContext).not.toHaveBeenCalled();
+    expect(mcpApp.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('still tells the host when a late poll returns notified during the claim', async () => {
+    const mcpApp = hostApp();
+    const respond = (data) => ({ ok: true, json: () => Promise.resolve(data) });
+    const session = failedSession('disk full');
+    const polls = [];
+    let grant;
+    global.fetch = vi.fn((url) => new Promise((resolve) => {
+      if (url === NOTIFIED_URL) grant = () => resolve(respond({ status: 'notified' }));
+      else polls.push(resolve);
+    }));
+    renderIn(mcpApp);
+    await waitFor(() => expect(polls.length).toBeGreaterThanOrEqual(2));
+    polls[0](respond(session));
+    await waitFor(() => expect(grant).toBeTruthy());
+    polls[1](respond({ ...session, status: 'notified' }));
+    await settle();
+    grant();
+    await waitFor(() => expect(mcpApp.sendMessage).toHaveBeenCalledOnce());
+    expect(mcpApp.sendMessage.mock.calls[0][0].content[0].text).toBe('Indexing failed.');
+  });
+
+  it('makes no claim without a host', async () => {
+    mockServer(completedSession({ totalPhotosProcessed: 1 }));
+    const { getByText } = render(IndexingProgress, { props: baseProps });
+    await waitFor(() => expect(getByText('completed')).toBeTruthy());
+    await settle();
+    expect(notifiedPosts()).toHaveLength(0);
   });
 });
 
