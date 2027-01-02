@@ -1,5 +1,7 @@
 """Tests for IndexingSessionManager."""
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from woof.indexing_session_manager import IndexingSessionManager
@@ -81,10 +83,12 @@ def test_eviction_at_capacity():
 
 def test_session_has_started_at():
     mgr = IndexingSessionManager()
+    before = datetime.now(UTC)
     sid = mgr.start("lib", ["p"])
-    s = mgr.get(sid)
-    assert "started_at" in s
-    assert "2026" in s["started_at"]  # UTC ISO timestamp present
+    after = datetime.now(UTC)
+    started_at = datetime.fromisoformat(mgr.get(sid)["started_at"])
+    assert started_at.utcoffset() == timedelta(0)
+    assert before <= started_at <= after
 
 
 def test_cancel_transitions_to_cancelling_and_calls_task_cancel():
