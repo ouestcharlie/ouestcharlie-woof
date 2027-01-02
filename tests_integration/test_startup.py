@@ -260,12 +260,11 @@ class TestFullStack:
             # Wally and return 404 (unknown partition), not 503 (no Wally port).
             media = "thumbnail/integration-test/2024/thumbnails.avif"
             url = f"{server_url}/gallery/{session_id}/media/{media}"
-            try:
+            with pytest.raises(urllib.error.HTTPError) as exc_info:
                 urllib.request.urlopen(url)
-            except urllib.error.HTTPError as exc:
-                assert exc.code == 404, (
-                    f"Expected 404 from Wally via proxy, got {exc.code}. "
-                    "A 503 means the proxy could not reach Wally."
-                )
+            assert exc_info.value.code == 404, (
+                f"Expected 404 from Wally via proxy, got {exc_info.value.code}. "
+                "A 503 means the proxy could not reach Wally."
+            )
         finally:
             await agent.shutdown()

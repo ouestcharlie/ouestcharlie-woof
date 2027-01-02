@@ -23,9 +23,9 @@ from woof.build_info import current_build
 
 def main() -> None:
     app_dir, token = sys.argv[1], sys.argv[2]
-    discovery._APP_DIR = Path(app_dir)  # noqa: SLF001
-    discovery._DISCOVERY_FILE = discovery._APP_DIR / "woof-discovery.json"  # noqa: SLF001
-    discovery._LOCK_FILE = discovery._APP_DIR / "woof-discovery.lock"  # noqa: SLF001
+    discovery._APP_DIR = Path(app_dir)
+    discovery._DISCOVERY_FILE = discovery._APP_DIR / "woof-discovery.json"
+    discovery._LOCK_FILE = discovery._APP_DIR / "woof-discovery.lock"
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args: object) -> None:
@@ -34,7 +34,7 @@ def main() -> None:
         def _authorized(self) -> bool:
             return self.headers.get("Authorization") == f"Bearer {token}"
 
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             if self.path == "/healthz" and self._authorized():
                 self.send_response(200)
                 self.end_headers()
@@ -43,7 +43,7 @@ def main() -> None:
                 self.send_response(404)
                 self.end_headers()
 
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:
             if self.path == "/shutdown" and self._authorized():
                 self.send_response(200)
                 self.end_headers()

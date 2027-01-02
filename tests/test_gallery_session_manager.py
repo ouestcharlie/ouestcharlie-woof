@@ -141,7 +141,7 @@ def test_merge_single_creates_no_new_session() -> None:
     mgr, [tok] = _manager_with_sessions({"matches": [_match("h1")]})
     merged_token, _ = mgr.merge([tok])
     assert merged_token == tok
-    assert merged_token in mgr.sessions
+    assert list(mgr.sessions) == [tok]
 
 
 def test_merge_deduplicates_by_content_hash() -> None:
@@ -348,6 +348,14 @@ async def test_fetch_page_returns_false_on_agent_error() -> None:
     assert await mgr.sessions[token].fetch_page(page=1) is False
 
 
+@pytest.mark.asyncio
+async def test_fetch_page_out_of_range_raises_naming_the_page() -> None:
+    mgr = GallerySessionManager()
+    token = mgr.create(_lib(), _mock_agent(), {}, _DEFAULT_PAGE_SIZE, _DEFAULT_PAGE_SIZE)
+    with pytest.raises(PageOutOfRange, match="page 7 out of range"):
+        await mgr.sessions[token].fetch_page(page=7)
+
+
 # ---------------------------------------------------------------------------
 # ChainedSessionHandler.fetch_page
 # ---------------------------------------------------------------------------
@@ -411,25 +419,17 @@ def test_chained_transfert_object_includes_page_map() -> None:
 
 def test_chained_transfert_object_page_map_rounds_up_partial_pages() -> None:
     mgr = GallerySessionManager()
-    # Session A: 750 matches with pageSize 496 → ceil(750/496) = 2 pages
+    # Session A: one match more than a full page → 2 pages. Session B: exactly 1 page.
+    count_a = _DEFAULT_PAGE_SIZE + 1
     tok_a = mgr.create(
-        _lib("a"), None, {}, _DEFAULT_PAGE_SIZE, total_count=750, matches=[_match("a0")]
+        _lib("a"), None, {}, _DEFAULT_PAGE_SIZE, total_count=count_a, matches=[_match("a0")]
     )
-    # Session B: 496 matches, 1 page
     tok_b = _large_session(mgr, "b", _DEFAULT_PAGE_SIZE)
-    # Force chained path by inflating totalCount so > pageSize threshold
-    tok_b_session = mgr.sessions[tok_b]
-    tok_b_session.totalCount = _DEFAULT_PAGE_SIZE  # already set but explicit
-    import math
-
-    mgr.sessions[tok_a].totalCount = _DEFAULT_PAGE_SIZE + 1  # push total over threshold
     _, chained = mgr.merge([tok_a, tok_b])
-    if not isinstance(chained, ChainedSessionHandler):
-        pytest.skip("merge did not produce a ChainedSessionHandler with these sizes")
-    obj = chained.transfert_object()
-    pm = obj["pageMap"]
-    assert pm[0]["pageCount"] == math.ceil(mgr.sessions[tok_a].totalCount / _DEFAULT_PAGE_SIZE)
-    assert pm[0]["totalCount"] == mgr.sessions[tok_a].totalCount
+    assert isinstance(chained, ChainedSessionHandler)
+    page_map = chained.transfert_object()["pageMap"]
+    assert [e["pageCount"] for e in page_map] == [2, 1]
+    assert [e["totalCount"] for e in page_map] == [count_a, _DEFAULT_PAGE_SIZE]
 
 
 def test_flat_session_transfert_object_has_single_entry_page_map() -> None:

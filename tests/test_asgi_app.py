@@ -14,7 +14,6 @@ reproduce it). None of this depends on ``McpServer`` or any Woof tool.
 from __future__ import annotations
 
 import logging
-import time
 
 import pytest
 from fastmcp import FastMCP
@@ -22,6 +21,7 @@ from starlette.testclient import TestClient
 
 from woof.asgi_server import LoopbackEndpoint, bind_loopback_endpoint, build_http_asgi_app
 from woof.build_info import current_build
+from woof.config import LibraryConfig
 from woof.discovery import ActivityTracker
 from woof.gallery_session_manager import GallerySessionManager
 from woof.http_server import build_gallery_app
@@ -55,6 +55,7 @@ def _build_app(
     tracker: ActivityTracker | None = None,
     handle=None,
     indexing: IndexingSessionManager | None = None,
+    gallery: GallerySessionManager | None = None,
 ):
     """Replicates __main__.py::_run's ASGI stack assembly for testing.
 
@@ -65,9 +66,10 @@ def _build_app(
     tracker = tracker or ActivityTracker()
     handle = handle or _FakeShutdownHandle()
     indexing = indexing or IndexingSessionManager()
+    gallery = gallery or GallerySessionManager()
     mcp_app = FastMCP("test").http_app(path="/")
     gallery_app = build_gallery_app(
-        GallerySessionManager(),
+        gallery,
         None,
         endpoint.url,
         indexing_session_manager=indexing,
@@ -81,6 +83,7 @@ def _build_app(
         token=token,
         allowed_hosts=endpoint.allowed_hosts,
         activity_tracker=tracker,
+        gallery_sessions=gallery,
         indexing_sessions=indexing,
     )
 
@@ -173,16 +176,29 @@ def test_indexing_report_unknown_session_is_rejected(endpoint: LoopbackEndpoint)
     assert resp.status_code in (401, 404)
 
 
-def test_keepalive_touches_activity_tracker(endpoint: LoopbackEndpoint) -> None:
+def test_gallery_session_id_is_a_credential_for_its_own_routes(
+    endpoint: LoopbackEndpoint,
+) -> None:
+    """The gallery iframe has no master token: its session id in the path must be enough."""
+    gallery = GallerySessionManager()
+    library = LibraryConfig(name="lib", type="filesystem", path="/photos")
+    sid = gallery.create(library, None, {}, 500, matches=[{"contentHash": "h1"}])
+    app = _build_app(endpoint, gallery=gallery)
+    with TestClient(app, base_url=f"http://localhost:{endpoint.port}") as client:
+        resp = client.get(f"/gallery/{sid}/results")
+        assert resp.status_code == 200
+        assert resp.json()["matches"][0]["contentHash"] == "h1"
+        assert client.get("/gallery/nope/results").status_code == 401
+
+
+def test_keepalive_touches_activity_tracker(endpoint: LoopbackEndpoint, fake_clock) -> None:
     tracker = ActivityTracker()
     app = _build_app(endpoint, tracker=tracker)
     with TestClient(app, base_url=f"http://localhost:{endpoint.port}") as client:
-        tracker.touch()
-        time.sleep(0.05)
-        idle_before = tracker.idle_seconds()
+        fake_clock.advance(5)
         resp = client.post("/keepalive", headers={"Authorization": "Bearer secret"})
         assert resp.status_code == 200
-        assert tracker.idle_seconds() < idle_before
+        assert tracker.idle_seconds() == 0
 
 
 def test_shutdown_route_invokes_handle(endpoint: LoopbackEndpoint) -> None:

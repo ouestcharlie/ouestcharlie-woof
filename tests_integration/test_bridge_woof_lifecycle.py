@@ -22,7 +22,7 @@ import pytest
 from woof import bridge, discovery
 
 _FAKE_WOOF_SCRIPT = Path(__file__).parent / "fake_woof.py"
-_TOKEN = "integration-test-token"  # noqa: S105
+_TOKEN = "integration-test-token"
 
 
 @pytest.fixture(autouse=True)

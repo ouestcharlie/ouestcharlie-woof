@@ -96,7 +96,7 @@ class SessionHandler:
             return True  # No-op
         if page >= math.ceil(self.totalCount / self.pageSize):
             raise PageOutOfRange(
-                "page {page} out of range for totalCount="
+                f"page {page} out of range for totalCount="
                 f"{self.totalCount}, pageSize={self.pageSize}"
             )
         if self.library is None:
