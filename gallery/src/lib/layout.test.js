@@ -20,6 +20,12 @@ import {
   DETAILS_MIN_WIDTH,
   DETAILS_MAX_WIDTH,
   DETAILS_SEPARATOR_WIDTH,
+  FIT_VIEW,
+  maxZoom,
+  clampView,
+  zoomAround,
+  panBy,
+  viewOffset,
 } from './layout.js';
 
 describe('chatColumns', () => {
@@ -243,5 +249,85 @@ describe('thumbsPerSide', () => {
 
   it('never goes negative for a negative width', () => {
     expect(thumbsPerSide(-10)).toBe(0);
+  });
+});
+
+describe('maxZoom', () => {
+  it.each([
+    ['chat card, 3:2 landscape', 484, 1440, 2.98],
+    ['full screen, 3:2 landscape', 1008, 1440, 1.43],
+    ['chat card, 2:3 portrait', 235, 960, 4.09],
+    ['image smaller than its box', 484, 300, 1],
+  ])('%s', (_label, boxWidth, naturalWidth, expected) => {
+    expect(maxZoom(naturalWidth, boxWidth)).toBeCloseTo(expected, 2);
+  });
+
+  it('is 1 while the image or the box has no size', () => {
+    expect(maxZoom(0, 484)).toBe(1);
+    expect(maxZoom(undefined, 484)).toBe(1);
+    expect(maxZoom(1440, 0)).toBe(1);
+  });
+});
+
+describe('zoom and pan', () => {
+  // A 3:2 photo in a wider area: at Fit it touches the top and bottom only.
+  const limits = { box: { width: 480, height: 320 }, area: { width: 600, height: 320 }, max: 3 };
+
+  /** Photo point (px from its middle, at Fit) shown at `point` of the area. */
+  function photoPointAt(view, point) {
+    const { x, y } = viewOffset(view, limits.box);
+    return { x: (point.x - x) / view.scale, y: (point.y - y) / view.scale };
+  }
+
+  it('keeps the point under the pointer fixed, zooming in then out', () => {
+    const point = { x: 60, y: -40 };
+    let view = zoomAround(FIT_VIEW, 2.5, { x: 0, y: 0 }, limits);
+    for (const scale of [3, 2]) {
+      const before = photoPointAt(view, point);
+      view = zoomAround(view, scale, point, limits);
+      expect(view.scale).toBe(scale);
+      expect(photoPointAt(view, point).x).toBeCloseTo(before.x);
+      expect(photoPointAt(view, point).y).toBeCloseTo(before.y);
+    }
+  });
+
+  it('limits the scale to [1, max], and is centered at Fit', () => {
+    expect(zoomAround(FIT_VIEW, 10, { x: 0, y: 0 }, limits).scale).toBe(3);
+    const corner = panBy(zoomAround(FIT_VIEW, 3, { x: 0, y: 0 }, limits), 999, 999, limits);
+    const fit = zoomAround(corner, 0.2, { x: 200, y: 100 }, limits);
+    expect(fit.scale).toBe(1);
+    expect(fit.cx).toBeCloseTo(0);
+    expect(fit.cy).toBeCloseTo(0);
+  });
+
+  it('stops panning at the photo edges', () => {
+    const view = zoomAround(FIT_VIEW, 2, { x: 0, y: 0 }, limits); // 960 × 640
+    const moved = viewOffset(panBy(view, 50, -30, limits), limits.box);
+    expect(moved.x).toBeCloseTo(50);
+    expect(moved.y).toBeCloseTo(-30);
+    const edge = viewOffset(panBy(view, 9999, -9999, limits), limits.box);
+    expect(edge.x).toBeCloseTo((960 - 600) / 2);
+    expect(edge.y).toBeCloseTo(-(640 - 320) / 2);
+  });
+
+  it('keeps a side smaller than the area centered', () => {
+    const view = zoomAround(FIT_VIEW, 1.2, { x: 0, y: 0 }, limits); // 576 × 384
+    const { x, y } = viewOffset(panBy(view, 100, 100, limits), limits.box);
+    expect(x).toBeCloseTo(0);
+    expect(y).toBeCloseTo((384 - 320) / 2);
+  });
+
+  it('keeps the center point when the area is resized, within the new limits', () => {
+    const view = panBy(zoomAround(FIT_VIEW, 2.5, { x: 0, y: 0 }, limits), 40, 20, limits);
+    const larger = { box: { width: 960, height: 640 }, area: { width: 1200, height: 640 }, max: 1.5 };
+    const resized = clampView(view, larger);
+    expect(resized.scale).toBe(1.5);
+    expect(resized.cx).toBeCloseTo(view.cx);
+    expect(resized.cy).toBeCloseTo(view.cy);
+  });
+
+  it('is Fit while the box has no size', () => {
+    const empty = { box: { width: 0, height: 0 }, area: { width: 0, height: 0 }, max: 1 };
+    expect(clampView({ scale: 2, cx: 0.1, cy: 0.1 }, empty)).toEqual(FIT_VIEW);
   });
 });

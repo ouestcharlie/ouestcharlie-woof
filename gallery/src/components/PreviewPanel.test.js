@@ -1095,3 +1095,251 @@ describe('PreviewPanel — size style guard (regression)', () => {
     expect(stage.getAttribute('style')).toMatch(/height:\s*\d/);
   });
 });
+
+describe('PreviewPanel — zoom', () => {
+  // Narrow, so the photo area is the whole stage: a 4:3 photo fits as
+  // 400 × 300 in 500 × 300, and its 1200 px preview zooms up to 3×. jsdom has
+  // no layout: every rect is 0, so client coordinates are px from the center.
+  const STAGE = { stageWidth: 500, stageHeight: 300, narrow: true };
+
+  async function renderLoaded(matches = [MATCH], extra = {}, naturalWidth = 1200) {
+    const props = makeProps(matches, 0, { ...STAGE, ...extra });
+    const view = render(PreviewPanel, props);
+    const load = async (name) => {
+      const img = view.getByAltText(name);
+      Object.defineProperty(img, 'naturalWidth', { configurable: true, value: naturalWidth });
+      Object.defineProperty(img, 'naturalHeight', { configurable: true, value: naturalWidth * 0.75 });
+      await fireEvent.load(img);
+    };
+    await load(matches[0].filename);
+    const surface = view.container.querySelector('.photo-view');
+    const transform = () => {
+      const style = view.container.querySelector('.preview-container').style.transform;
+      const found = style.match(/^translate\((.+)px, (.+)px\) scale\((.+)\)$/);
+      return found
+        ? { x: Number(found[1]), y: Number(found[2]), scale: Number(found[3]) }
+        : { x: 0, y: 0, scale: 1 };
+    };
+    return { ...view, props, load, surface, transform };
+  }
+
+  function pointer(surface, type, pointerId, x, y, extra = {}) {
+    const event = new MouseEvent(type, {
+      bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0,
+    });
+    Object.defineProperties(event, {
+      pointerId: { value: pointerId },
+      pointerType: { value: extra.pointerType ?? 'mouse' },
+      ...(extra.timeStamp !== undefined && { timeStamp: { value: extra.timeStamp } }),
+    });
+    return fireEvent(surface, event);
+  }
+
+  it('zooms with the buttons, each disabled at its limit', async () => {
+    const { getByRole, transform } = await renderLoaded();
+    const zoomIn = getByRole('button', { name: 'Zoom in' });
+    const zoomOut = getByRole('button', { name: 'Zoom out' });
+    const fit = getByRole('button', { name: 'Fit to view' });
+    expect([zoomOut.disabled, fit.disabled, zoomIn.disabled]).toEqual([true, true, false]);
+
+    await fireEvent.click(zoomIn);
+    expect(transform()).toEqual({ x: 0, y: 0, scale: 1.5 });
+    expect([zoomOut.disabled, fit.disabled, zoomIn.disabled]).toEqual([false, false, false]);
+
+    await fireEvent.click(zoomIn);
+    await fireEvent.click(zoomIn);
+    expect(transform().scale).toBeCloseTo(3);
+    expect(zoomIn.disabled).toBe(true);
+
+    await fireEvent.click(zoomOut);
+    expect(transform().scale).toBeCloseTo(2);
+    await fireEvent.click(fit);
+    expect(transform().scale).toBe(1);
+  });
+
+  it('never changes the stage or the photo box', async () => {
+    const { container, getByRole } = await renderLoaded();
+    await fireEvent.click(getByRole('button', { name: 'Zoom in' }));
+    expect(container.querySelector('.stage').style.height).toBe('300px');
+    const box = container.querySelector('.preview-container');
+    expect([box.style.width, box.style.height]).toEqual(['400px', '300px']);
+  });
+
+  it('zooms with +, - and 0', async () => {
+    const { transform } = await renderLoaded();
+    await fireEvent.keyDown(window, { key: '+' });
+    await fireEvent.keyDown(window, { key: '+' });
+    expect(transform().scale).toBeCloseTo(2.25);
+    await fireEvent.keyDown(window, { key: '-' });
+    expect(transform().scale).toBeCloseTo(1.5);
+    await fireEvent.keyDown(window, { key: '0' });
+    expect(transform().scale).toBe(1);
+  });
+
+  it('leaves Ctrl/Cmd + and all keys while hidden alone', async () => {
+    const { transform, rerender, props } = await renderLoaded();
+    expect(await fireEvent.keyDown(window, { key: '+', ctrlKey: true })).toBe(true);
+    expect(await fireEvent.keyDown(window, { key: '+', metaKey: true })).toBe(true);
+    await rerender({ ...props, active: false });
+    await fireEvent.keyDown(window, { key: '+' });
+    expect(transform().scale).toBe(1);
+  });
+
+  it.each(['ctrlKey', 'metaKey'])('zooms around the pointer with %s + wheel', async (modifier) => {
+    const { surface, transform } = await renderLoaded();
+    const notPrevented = await fireEvent.wheel(surface, {
+      deltaY: -100, clientX: 100, clientY: 50, [modifier]: true,
+    });
+    expect(notPrevented).toBe(false);
+    const { scale, y } = transform();
+    expect(scale).toBeCloseTo(Math.exp(0.25));
+    expect(y).toBeCloseTo(50 * (1 - scale)); // the point at y = 50 has not moved
+  });
+
+  it('does not capture a plain wheel at Fit; pans with it while zoomed', async () => {
+    const { surface, transform } = await renderLoaded();
+    expect(await fireEvent.wheel(surface, { deltaY: 40 })).toBe(true);
+    expect(transform().scale).toBe(1);
+
+    await fireEvent.dblClick(surface);
+    expect(await fireEvent.wheel(surface, { deltaX: 30, deltaY: 40 })).toBe(false);
+    expect(transform().x).toBeCloseTo(-30);
+    expect(transform().y).toBeCloseTo(-40);
+  });
+
+  it('double-click switches between Fit and the maximum, around the pointer', async () => {
+    const { surface, transform } = await renderLoaded();
+    await fireEvent.dblClick(surface, { clientX: 50, clientY: 20 });
+    expect(transform().scale).toBe(3);
+    expect(transform().x).toBeCloseTo(-100);
+    expect(transform().y).toBeCloseTo(-40);
+    await fireEvent.dblClick(surface, { clientX: 50, clientY: 20 });
+    expect(transform().scale).toBe(1);
+  });
+
+  it('double-tap switches once, even when the browser also sends dblclick', async () => {
+    const { surface, transform } = await renderLoaded();
+    const touch = (type, timeStamp) => pointer(surface, type, 1, 0, 0, { pointerType: 'touch', timeStamp });
+    await touch('pointerdown', 1000);
+    await touch('pointerup', 1050);
+    expect(transform().scale).toBe(1);
+    await touch('pointerdown', 1150);
+    await touch('pointerup', 1200);
+    expect(transform().scale).toBe(3);
+    const dblclick = new MouseEvent('dblclick', { bubbles: true });
+    Object.defineProperty(dblclick, 'timeStamp', { value: 1201 });
+    await fireEvent(surface, dblclick);
+    expect(transform().scale).toBe(3);
+  });
+
+  it('drags the zoomed photo, and only while the pointer is down', async () => {
+    const { surface, transform } = await renderLoaded();
+    await pointer(surface, 'pointerdown', 1, 0, 0);
+    await pointer(surface, 'pointermove', 1, 40, 10);
+    expect(transform().scale).toBe(1); // nothing to drag at Fit
+    await pointer(surface, 'pointerup', 1, 40, 10);
+
+    await fireEvent.dblClick(surface);
+    await pointer(surface, 'pointerdown', 1, 0, 0);
+    await pointer(surface, 'pointermove', 1, 40, 10);
+    await pointer(surface, 'pointerup', 1, 40, 10);
+    await pointer(surface, 'pointermove', 1, 90, 90);
+    expect(transform().x).toBeCloseTo(40);
+    expect(transform().y).toBeCloseTo(10);
+  });
+
+  it('pinches with two fingers around their midpoint', async () => {
+    const { surface, transform } = await renderLoaded();
+    const touch = (type, id, x, y) => pointer(surface, type, id, x, y, { pointerType: 'touch' });
+    await touch('pointerdown', 1, -50, 30);
+    await touch('pointerdown', 2, 50, 30);
+    await touch('pointermove', 1, -100, 30);
+    await touch('pointermove', 2, 100, 30);
+    expect(transform().scale).toBeCloseTo(2);
+    expect(transform().y).toBeCloseTo(-30); // y = 30 stays under the fingers
+  });
+
+  it('Shift + arrows pan while zoomed; plain arrows still step the photo', async () => {
+    const { surface, transform, props } = await renderLoaded([MATCH, MATCH2]);
+    await fireEvent.dblClick(surface);
+    await fireEvent.keyDown(window, { key: 'ArrowRight', shiftKey: true });
+    await fireEvent.keyDown(window, { key: 'ArrowDown', shiftKey: true });
+    expect(transform().x).toBeCloseTo(-64);
+    expect(transform().y).toBeCloseTo(-64);
+    expect(props.onNavigate).not.toHaveBeenCalled();
+    await fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(props.onNavigate).toHaveBeenCalledWith(1);
+  });
+
+  it('Escape goes back to Fit first, and only then reaches the window', async () => {
+    const { surface, transform } = await renderLoaded();
+    const onEscape = vi.fn();
+    window.addEventListener('keydown', onEscape);
+    try {
+      await fireEvent.dblClick(surface);
+      await fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(transform().scale).toBe(1);
+      expect(onEscape).not.toHaveBeenCalled();
+      await fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(onEscape).toHaveBeenCalledOnce();
+    } finally {
+      window.removeEventListener('keydown', onEscape);
+    }
+  });
+
+  it('Escape closes the overlay, then the expanded title, before the zoom', async () => {
+    const long = { ...MATCH, description: 'word '.repeat(40) };
+    const { container, surface, transform, getByRole } = await renderLoaded([long]);
+    await fireEvent.dblClick(surface);
+    await fireEvent.click(container.querySelector('.details-toggle'));
+    expect(container.querySelector('.zoom-controls')).toBeNull();
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(container.querySelector('.overlay')).toBeNull();
+    expect(transform().scale).toBe(3);
+
+    const chip = getByRole('button', { name: /^word/ });
+    await fireEvent.click(chip);
+    await fireEvent.keyDown(chip, { key: 'Escape' });
+    expect(chip.getAttribute('aria-expanded')).toBe('false');
+    expect(transform().scale).toBe(3);
+    await fireEvent.keyDown(chip, { key: 'Escape' });
+    expect(transform().scale).toBe(1);
+  });
+
+  it('goes back to Fit on another photo and when Preview is left', async () => {
+    const { surface, transform, rerender, props, load } = await renderLoaded([MATCH, MATCH2]);
+    await fireEvent.dblClick(surface);
+    await rerender({ ...props, selectedIndex: 1 });
+    await load('IMG_002.jpg');
+    expect(transform().scale).toBe(1);
+
+    await fireEvent.dblClick(surface);
+    expect(transform().scale).toBeGreaterThan(1);
+    await rerender({ ...props, selectedIndex: 1, active: false });
+    await rerender({ ...props, selectedIndex: 1, active: true });
+    expect(transform().scale).toBe(1);
+  });
+
+  it('re-applies the limits when the photo area is resized', async () => {
+    const { surface, transform, rerender, props } = await renderLoaded();
+    await fireEvent.dblClick(surface);
+    await rerender({ ...props, stageWidth: 1000, stageHeight: 600 });
+    expect(transform().scale).toBeCloseTo(1.5); // 1200 / 800
+  });
+
+  it('has no zoom before the photo loads, for a small image, nor for a video', async () => {
+    const loading = render(PreviewPanel, makeProps([MATCH], 0, STAGE));
+    expect(loading.container.querySelector('.zoom-controls')).toBeNull();
+    loading.unmount();
+
+    const small = await renderLoaded([MATCH], {}, 200);
+    expect(small.container.querySelector('.zoom-controls')).toBeNull();
+    expect(await fireEvent.wheel(small.surface, { deltaY: -100, ctrlKey: true })).toBe(true);
+    await fireEvent.dblClick(small.surface);
+    expect(small.transform().scale).toBe(1);
+    small.unmount();
+
+    const video = render(PreviewPanel, makeProps([VIDEO_MATCH], 0, STAGE));
+    expect(video.container.querySelector('.zoom-controls')).toBeNull();
+  });
+});

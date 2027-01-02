@@ -232,12 +232,13 @@ def test_describe_lock_state_reports_discovery_pid_liveness() -> None:
     assert state.discovery_alive is False
 
 
-def test_activity_tracker_idle_seconds_increases_and_resets() -> None:
+def test_activity_tracker_idle_seconds_increases_and_resets(fake_clock) -> None:
     tracker = discovery.ActivityTracker()
-    first = tracker.idle_seconds()
-    assert first >= 0
+    assert tracker.idle_seconds() == 0
+    fake_clock.advance(5)
+    assert tracker.idle_seconds() == 5
     tracker.touch()
-    assert tracker.idle_seconds() < first + 1  # touch resets the clock
+    assert tracker.idle_seconds() == 0
 
 
 @pytest.mark.asyncio
@@ -257,31 +258,32 @@ async def test_watch_idle_requests_shutdown_once_idle_timeout_exceeded() -> None
 
 
 @pytest.mark.asyncio
-async def test_watch_idle_does_not_shut_down_while_touches_keep_arriving() -> None:
+async def test_watch_idle_does_not_shut_down_while_touches_keep_arriving(fake_clock) -> None:
     tracker = discovery.ActivityTracker()
     requested = []
     checks = {"n": 0}
 
     def should_exit() -> bool:
-        # Simulate keepalives resetting the tracker on every poll, then stop
-        # the loop ourselves after a few iterations (the real caller stops it
-        # by shutting down uvicorn; here should_exit() doubles as our "enough
-        # iterations happened without a spurious shutdown" signal).
+        # Each poll: a keepalive arrives, then 6s pass. That is under the 10s
+        # timeout only if the keepalive reset the clock; otherwise the second
+        # poll already sees 12s idle. Stop the loop ourselves after a few polls.
         checks["n"] += 1
         if checks["n"] < 5:
             tracker.touch()
+            fake_clock.advance(6)
             return False
         return True
 
     await discovery.watch_idle(
         tracker,
-        idle_timeout=0.05,
-        check_interval=0.01,
+        idle_timeout=10,
+        check_interval=0,
         should_exit=should_exit,
         request_shutdown=lambda: requested.append(True),
     )
 
     assert requested == []
+    assert checks["n"] == 5
 
 
 @pytest.mark.asyncio

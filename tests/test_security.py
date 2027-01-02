@@ -84,8 +84,8 @@ def _session_app(
         routes=[
             Route("/mcp", _ok),
             Route("/shutdown", _ok, methods=["POST"]),
-            Route("/gallery/{token}/html", _ok),
-            Route("/gallery/{token}/results", _ok),
+            Route("/gallery/{token}/html", _ok),  # noqa: RUF027 (route template)
+            Route("/gallery/{token}/results", _ok),  # noqa: RUF027 (route template)
             Route("/gallery/{token}/media/{kind}/{library}/{rest:path}", _ok),
             Route("/indexing/{session_id}/status", _ok),
         ]

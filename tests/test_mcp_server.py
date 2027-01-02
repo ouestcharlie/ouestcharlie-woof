@@ -171,7 +171,7 @@ async def test_unregister_library_purges_metadata(server: McpServer) -> None:
 @pytest.mark.asyncio
 async def test_unregister_library_purge_failure_keeps_library(server: McpServer) -> None:
     mock = AsyncMock(side_effect=AgentError("purge blew up"))
-    with patch.object(server._agent, "call_tool", new=mock):  # noqa: SIM117
+    with patch.object(server._agent, "call_tool", new=mock):
         tool_fn = await _get_tool(server, "unregister_library")
         with pytest.raises(AgentError):
             await tool_fn(library_name="testlib", purge_metadata=True)
@@ -447,6 +447,28 @@ async def test_index_library_on_error_cancelled_calls_cancelled(server: McpServe
     callbacks["on_error"](asyncio.CancelledError())
     s = server._indexing_sessions.get(sid)
     assert s["status"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_index_library_on_error_marks_session_failed(server: McpServer) -> None:
+    """_on_error with an agent error transitions session to 'failed' and keeps the message."""
+    callbacks: dict[str, Any] = {}
+
+    def mock_background(
+        module, tool_name, args, library, *, on_progress=None, on_complete=None, on_error=None
+    ):
+        callbacks["on_error"] = on_error
+        return None
+
+    with patch.object(server._agent, "call_tool_background", side_effect=mock_background):
+        tool_fn = await _get_tool(server, "index_library")
+        result = await tool_fn(library_name="testlib", force_extract_exif=False)
+
+    sid = result["session_id"]
+    callbacks["on_error"](AgentError("whitebeard exploded"))
+    s = server._indexing_sessions.get(sid)
+    assert s["status"] == "failed"
+    assert s["error"] == "whitebeard exploded"
 
 
 # ---------------------------------------------------------------------------

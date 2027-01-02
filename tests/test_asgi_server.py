@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import threading
-import time
 
 import httpx2
 import pytest
@@ -160,7 +159,7 @@ def test_wrong_host_rejected() -> None:
     assert resp.status_code == 403
 
 
-def test_activity_tracker_touched_on_request() -> None:
+def test_activity_tracker_touched_on_request(fake_clock) -> None:
     tracker = ActivityTracker()
     mcp_app = Starlette(routes=[Route("/", _ok)])
     gallery_app = Starlette(routes=[Route("/thing", _ok)])
@@ -171,11 +170,9 @@ def test_activity_tracker_touched_on_request() -> None:
         allowed_hosts={"testserver"},
         activity_tracker=tracker,
     )
-    tracker.touch()
-    time.sleep(0.05)
-    idle_before = tracker.idle_seconds()
+    fake_clock.advance(5)
     TestClient(app).get("/thing", headers={"Authorization": "Bearer secret"})
-    assert tracker.idle_seconds() < idle_before
+    assert tracker.idle_seconds() == 0
 
 
 # ---------------------------------------------------------------------------

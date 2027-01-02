@@ -67,7 +67,11 @@ line-length = 100
 per-file-target-version = { "plugins/**/*.py" = "py310" }
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+# RUF027 (string missing its f prefix) is a preview rule: it needs `preview`, and
+# `explicit-preview-rules` keeps every other preview rule off unless named here.
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "PLE", "PLW", "RUF", "RUF027"]
+preview = true
+explicit-preview-rules = true
 
 [tool.ruff.lint.per-file-ignores]
 "src/woof/__main__.py" = ["E402"]  # logging must be configured before woof modules are imported

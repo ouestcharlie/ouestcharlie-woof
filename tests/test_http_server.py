@@ -8,6 +8,7 @@ import threading
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import ClassVar
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -91,7 +92,7 @@ def test_media_file_not_in_session_returns_403() -> None:
 
 def test_gallery_token_route_serves_html() -> None:
     mgr = GallerySessionManager()
-    tok = mgr.create(LibraryConfig(name="lib", type="filesystem", path="/tmp"), {}, 500, 1)
+    tok = mgr.create(LibraryConfig(name="lib", type="filesystem", path="/tmp"), None, {}, 500, 1)
     server_url = start_http_server(session_manager=mgr)
     url = f"{server_url}/gallery/{tok}/html"
     with urllib.request.urlopen(url) as resp:
@@ -184,16 +185,18 @@ def test_page_endpoint_unknown_token_returns_404() -> None:
     assert exc_info.value.code == 404
 
 
-def test_page_endpoint_calls_fetch_fn_and_returns_updated_session() -> None:
+def test_page_endpoint_fetches_page_from_wally_and_returns_it() -> None:
     mgr = GallerySessionManager()
-    tok = mgr.create(
-        LibraryConfig(name="lib", type="filesystem", path="/tmp"), _mock_agent(), {}, 500, 600
-    )
+    agent = _mock_agent(matches=[{"contentHash": "page1"}])
+    library = LibraryConfig(name="lib", type="filesystem", path="/tmp")
+    tok = mgr.create(library, agent, {}, 500, 600, matches=[{"contentHash": "page0"}])
     server_url = start_http_server(session_manager=mgr)
     with urllib.request.urlopen(f"{server_url}/gallery/{tok}/results/page/1") as resp:
         assert resp.status == 200
         data = json.loads(resp.read())
-        assert data["pageMap"][0]["pageSize"] == 500
+    assert data["matches"] == [{"contentHash": "page1", "library": "lib"}]
+    assert data["pageMap"] == [{"pageSize": 500, "pageCount": 2, "totalCount": 600}]
+    agent.call_tool.assert_awaited_once_with("wally", "search_photos", {"page": 1}, library)
 
 
 def test_page_endpoint_chained_session_loads_page() -> None:
@@ -325,20 +328,6 @@ def test_results_single_session_exposes_pagination_fields() -> None:
     with urllib.request.urlopen(f"{server_url}/gallery/{tok}/results") as resp:
         data = json.loads(resp.read())
     assert data["pageMap"] == [{"pageSize": 500, "pageCount": 3, "totalCount": 1200}]
-
-
-def test_page_endpoint_passes_session_object_to_fetch_fn() -> None:
-    """fetch_page_fn must receive (session: SessionData, page: int)."""
-
-    mgr = GallerySessionManager()
-    tok = mgr.create(
-        LibraryConfig(name="lib", type="filesystem", path="/tmp"), _mock_agent(), {}, 500, 600
-    )
-    server_url = start_http_server(session_manager=mgr)
-    with urllib.request.urlopen(f"{server_url}/gallery/{tok}/results/page/1") as resp:
-        assert resp.status == 200
-        data = json.loads(resp.read())
-        assert data["pageMap"] == [{"pageSize": 500, "pageCount": 2, "totalCount": 600}]
 
 
 def test_indexing_endpoint_returns_session() -> None:
@@ -509,12 +498,12 @@ _UPSTREAM_BODY = bytes(range(256)) * 40  # 10240 deterministic bytes
 class _FakeWallyHandler(BaseHTTPRequestHandler):
     """Stand-in for Wally: honours single-range requests and records headers."""
 
-    received_headers: dict = {}
+    received_headers: ClassVar[dict[str, str]] = {}
 
     def log_message(self, *args):  # silence test noise
         pass
 
-    def do_GET(self):  # noqa: N802 (BaseHTTPRequestHandler API)
+    def do_GET(self):
         type(self).received_headers = dict(self.headers)
         rng = self.headers.get("Range")
         if rng and rng.startswith("bytes="):

@@ -114,6 +114,6 @@ class RequestLoggingMiddleware(Middleware):
                 context.method or "?",
                 _request_detail(context.method, context.message),
             )
-        except Exception as exc:  # noqa: BLE001 — logging must never break a request
+        except Exception as exc:  # logging must never break a request
             self._log.debug("Request logging failed: %s", exc, exc_info=True)
         return await call_next(context)
